@@ -26,6 +26,210 @@ let score = 0;
 let level = 1;
 let lives = 3;
 let timeRemaining = 60;
+let bellowsActive = true;
+let valveOpen = true;
+let interactCooldown = 0;
+let feedbackMessage = "";
+let feedbackColor = "#ffd27a";
+let feedbackTimer = 0;
+
+// Input state (keyboard + mouse)
+const input = {
+  keys: new Set(),
+  mouse: {
+    x: 0,
+    y: 0,
+    isDown: false,
+    hoveredId: null,
+  },
+};
+
+// Interactive switches and siphons inside the room
+const SWITCHES = [
+  {
+    id: "bellows_switch",
+    label: "Bellows [1]",
+    x: 230,
+    y: 300,
+    radius: 20,
+    isOn: true,
+    hotkey: "1",
+  },
+  {
+    id: "valve_switch",
+    label: "Valve [2]",
+    x: 730,
+    y: 300,
+    radius: 20,
+    isOn: true,
+    hotkey: "2",
+  },
+];
+
+const SIPHONS = [
+  {
+    id: "upper_siphon",
+    label: "Siphon Down [Q]",
+    x: 342,
+    y: 184,
+    radius: 22,
+    direction: "down",
+    hotkey: "q",
+  },
+  {
+    id: "lower_siphon",
+    label: "Siphon Up [R]",
+    x: 618,
+    y: 410,
+    radius: 22,
+    direction: "up",
+    hotkey: "r",
+  },
+];
+
+const INTERACT_COOLDOWN = 0.25;
+const SIPHON_TRANSFER = 0.1;
+const MIN_NODE_FILL = 0.08;
+
+/**
+ * Displays a brief feedback message for valid/invalid interactions.
+ * @param {string} message
+ * @param {string} color
+ */
+function showFeedback(message, color = "#ffd27a") {
+  feedbackMessage = message;
+  feedbackColor = color;
+  feedbackTimer = 1.8;
+}
+
+/**
+ * Converts a mouse event to canvas-space coordinates.
+ * @param {MouseEvent} event
+ */
+function updateMousePosition(event) {
+  if (!gameState.canvas) return;
+  const rect = gameState.canvas.getBoundingClientRect();
+  const scaleX = gameState.canvas.width / rect.width;
+  const scaleY = gameState.canvas.height / rect.height;
+  input.mouse.x = (event.clientX - rect.left) * scaleX;
+  input.mouse.y = (event.clientY - rect.top) * scaleY;
+  input.mouse.hoveredId = findHoveredInteractable();
+}
+
+/**
+ * Finds the switch or siphon currently under the mouse cursor.
+ * @returns {string|null}
+ */
+function findHoveredInteractable() {
+  const { x, y } = input.mouse;
+  for (const sw of SWITCHES) {
+    if (Math.hypot(x - sw.x, y - sw.y) <= sw.radius + 8) {
+      return sw.id;
+    }
+  }
+  for (const sp of SIPHONS) {
+    if (Math.hypot(x - sp.x, y - sp.y) <= sp.radius + 8) {
+      return sp.id;
+    }
+  }
+  return null;
+}
+
+/**
+ * Attempts to toggle a switch by id with validation.
+ * @param {string} id
+ */
+function triggerSwitch(id) {
+  if (currentState !== GAME_STATES.PLAYING) {
+    return;
+  }
+  if (interactCooldown > 0) {
+    showFeedback("Wait a moment before toggling again.", "#ff9a8a");
+    return;
+  }
+
+  const sw = SWITCHES.find((item) => item.id === id);
+  if (!sw) return;
+
+  sw.isOn = !sw.isOn;
+  interactCooldown = INTERACT_COOLDOWN;
+
+  if (sw.id === "bellows_switch") {
+    bellowsActive = sw.isOn;
+    showFeedback(`Bellows ${bellowsActive ? "ON" : "OFF"}`, bellowsActive ? "#ffd27a" : "#c8b6a6");
+  } else if (sw.id === "valve_switch") {
+    valveOpen = sw.isOn;
+    showFeedback(`Neck Valve ${valveOpen ? "OPEN" : "CLOSED"}`, valveOpen ? "#ffd27a" : "#c8b6a6");
+  }
+}
+
+/**
+ * Attempts to activate a siphon by id, preventing invalid interactions.
+ * @param {string} id
+ */
+function triggerSiphon(id) {
+  if (currentState !== GAME_STATES.PLAYING) {
+    return;
+  }
+  if (interactCooldown > 0) {
+    showFeedback("Siphon recharging...", "#ff9a8a");
+    return;
+  }
+
+  const sp = SIPHONS.find((item) => item.id === id);
+  if (!sp) return;
+
+  if (sp.direction === "down") {
+    if (!valveOpen) {
+      showFeedback("Cannot siphon down: Neck Valve is CLOSED!", "#ff6b57");
+      interactCooldown = INTERACT_COOLDOWN;
+      return;
+    }
+    if (CLEPSYDRA.upperNode.fillLevel <= MIN_NODE_FILL) {
+      showFeedback("Cannot siphon down: Upper node is empty!", "#ff6b57");
+      interactCooldown = INTERACT_COOLDOWN;
+      return;
+    }
+
+    const amount = Math.min(SIPHON_TRANSFER, CLEPSYDRA.upperNode.fillLevel - MIN_NODE_FILL);
+    CLEPSYDRA.upperNode.fillLevel -= amount;
+    CLEPSYDRA.lowerNode.fillLevel = Math.min(0.92, CLEPSYDRA.lowerNode.fillLevel + amount);
+    score += 10;
+    interactCooldown = INTERACT_COOLDOWN;
+    showFeedback("Siphoned ember down (+10)", "#9effa9");
+  } else {
+    if (!bellowsActive) {
+      showFeedback("Cannot siphon up: Bellows is OFF!", "#ff6b57");
+      interactCooldown = INTERACT_COOLDOWN;
+      return;
+    }
+    if (CLEPSYDRA.lowerNode.fillLevel <= MIN_NODE_FILL) {
+      showFeedback("Cannot siphon up: Lower node is empty!", "#ff6b57");
+      interactCooldown = INTERACT_COOLDOWN;
+      return;
+    }
+
+    const amount = Math.min(SIPHON_TRANSFER, CLEPSYDRA.lowerNode.fillLevel - MIN_NODE_FILL);
+    CLEPSYDRA.lowerNode.fillLevel -= amount;
+    CLEPSYDRA.upperNode.fillLevel = Math.min(0.92, CLEPSYDRA.upperNode.fillLevel + amount);
+    score += 10;
+    interactCooldown = INTERACT_COOLDOWN;
+    showFeedback("Pumped ember up (+10)", "#9effa9");
+  }
+}
+
+/**
+ * Triggers the currently hovered switch or siphon.
+ * @param {string|null} targetId
+ */
+function interactWithTarget(targetId) {
+  if (!targetId) return;
+  if (SWITCHES.some((s) => s.id === targetId)) {
+    triggerSwitch(targetId);
+  } else if (SIPHONS.some((s) => s.id === targetId)) {
+    triggerSiphon(targetId);
+  }
+}
 
 // Core canvas and runtime state
 const gameState = {
@@ -57,17 +261,26 @@ function startNewGame() {
   level = 1;
   lives = 3;
   timeRemaining = 60;
+  bellowsActive = true;
+  valveOpen = true;
+  interactCooldown = 0;
+  feedbackMessage = "";
+  feedbackTimer = 0;
+  SWITCHES.forEach((sw) => {
+    sw.isOn = true;
+  });
   CLEPSYDRA.upperNode.fillLevel = 0.72;
   CLEPSYDRA.lowerNode.fillLevel = 0.28;
   setGameState(GAME_STATES.PLAYING);
 }
 
 /**
- * Handles keyboard shortcuts for state transitions.
+ * Handles keyboard shortcuts for state transitions and interactions.
  * @param {KeyboardEvent} event
  */
 function handleKeyDown(event) {
   const key = event.key.toLowerCase();
+  input.keys.add(key);
 
   if (currentState === GAME_STATES.MENU) {
     if (key === "enter" || key === " ") {
@@ -77,6 +290,16 @@ function handleKeyDown(event) {
   } else if (currentState === GAME_STATES.PLAYING) {
     if (key === "p" || key === "escape") {
       setGameState(GAME_STATES.PAUSED);
+    } else if (key === "1") {
+      triggerSwitch("bellows_switch");
+    } else if (key === "2") {
+      triggerSwitch("valve_switch");
+    } else if (key === "q") {
+      triggerSiphon("upper_siphon");
+    } else if (key === "r") {
+      triggerSiphon("lower_siphon");
+    } else if (key === "e") {
+      interactWithTarget(input.mouse.hoveredId);
     }
   } else if (currentState === GAME_STATES.PAUSED) {
     if (key === "p" || key === "escape" || key === "enter") {
@@ -91,6 +314,30 @@ function handleKeyDown(event) {
       startNewGame();
     }
   }
+}
+
+function handleKeyUp(event) {
+  input.keys.delete(event.key.toLowerCase());
+}
+
+function handleMouseMove(event) {
+  updateMousePosition(event);
+}
+
+function handleMouseDown(event) {
+  if (event.button !== 0) return;
+  input.mouse.isDown = true;
+  updateMousePosition(event);
+
+  if (currentState === GAME_STATES.PLAYING) {
+    if (input.mouse.hoveredId) {
+      interactWithTarget(input.mouse.hoveredId);
+    }
+  }
+}
+
+function handleMouseUp() {
+  input.mouse.isDown = false;
 }
 
 // Room boundaries, floor, walls, and platforms (all within 960x600)
@@ -521,6 +768,141 @@ function drawClepsydra(ctx, time) {
 }
 
 /**
+ * Draws the interactive switches on the mid platforms.
+ * @param {CanvasRenderingContext2D} ctx
+ */
+function drawSwitches(ctx) {
+  ctx.save();
+  for (const sw of SWITCHES) {
+    const isHovered = currentState === GAME_STATES.PLAYING && input.mouse.hoveredId === sw.id;
+
+    // Hover highlight ring
+    if (isHovered) {
+      ctx.strokeStyle = "#ffd27a";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.radius + 7, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Lever base plate
+    ctx.fillStyle = "#2b201e";
+    ctx.fillRect(sw.x - 16, sw.y + 4, 32, 16);
+    ctx.strokeStyle = sw.isOn ? "#ffb347" : "#6b554e";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sw.x - 16, sw.y + 4, 32, 16);
+
+    // Lever arm (tilted left when OFF, right when ON)
+    const angle = sw.isOn ? 0.55 : -0.55;
+    const tipX = sw.x + Math.sin(angle) * 24;
+    const tipY = sw.y + 8 - Math.cos(angle) * 24;
+    ctx.strokeStyle = "#c9b29a";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(sw.x, sw.y + 8);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+
+    // Glowing knob
+    ctx.fillStyle = sw.isOn ? "#ff9f43" : "#706262";
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Label
+    ctx.fillStyle = "rgba(244, 230, 216, 0.85)";
+    ctx.font = "600 11px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(`${sw.label}: ${sw.isOn ? "ON" : "OFF"}`, sw.x, sw.y - 24);
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws the interactive siphons flanking the clepsydra nodes.
+ * @param {CanvasRenderingContext2D} ctx
+ */
+function drawSiphons(ctx) {
+  ctx.save();
+  for (const sp of SIPHONS) {
+    const isHovered = currentState === GAME_STATES.PLAYING && input.mouse.hoveredId === sp.id;
+    const isValid =
+      sp.direction === "down"
+        ? valveOpen && CLEPSYDRA.upperNode.fillLevel > MIN_NODE_FILL
+        : bellowsActive && CLEPSYDRA.lowerNode.fillLevel > MIN_NODE_FILL;
+
+    // Connecting brass pipe toward the clepsydra node
+    const pipeEndX = sp.direction === "down" ? CLEPSYDRA.centerX - 66 : CLEPSYDRA.centerX + 66;
+    ctx.strokeStyle = isValid ? "#b5834e" : "#5a4640";
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(sp.x, sp.y);
+    ctx.lineTo(pipeEndX, sp.y);
+    ctx.stroke();
+
+    // Hover highlight ring
+    if (isHovered) {
+      ctx.strokeStyle = isValid ? "#9effa9" : "#ff6b57";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sp.radius + 7, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Siphon body
+    ctx.fillStyle = isValid ? "#3b261d" : "#261c1c";
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, sp.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = isValid ? "#ff9f43" : "#70534d";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Direction arrow inside siphon
+    ctx.fillStyle = isValid ? "#ffd27a" : "#9c7c75";
+    ctx.beginPath();
+    if (sp.direction === "down") {
+      ctx.moveTo(sp.x - 7, sp.y - 4);
+      ctx.lineTo(sp.x + 7, sp.y - 4);
+      ctx.lineTo(sp.x, sp.y + 8);
+    } else {
+      ctx.moveTo(sp.x - 7, sp.y + 4);
+      ctx.lineTo(sp.x + 7, sp.y + 4);
+      ctx.lineTo(sp.x, sp.y - 8);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Label
+    ctx.fillStyle = isValid ? "rgba(244, 230, 216, 0.9)" : "rgba(255, 145, 125, 0.85)";
+    ctx.font = "600 11px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(sp.label, sp.x, sp.y - sp.radius - 8);
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws the basic control instructions along the bottom floor strip.
+ * @param {CanvasRenderingContext2D} ctx
+ */
+function drawControlInstructions(ctx) {
+  ctx.save();
+  ctx.fillStyle = "rgba(244, 230, 216, 0.78)";
+  ctx.font = "500 13px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(
+    "Click or press [E] on hover  •  [1] Bellows Switch  •  [2] Valve Switch  •  [Q] Siphon Down  •  [R] Siphon Up  •  [P/Esc] Pause",
+    GAME_CONFIG.width / 2,
+    568
+  );
+  ctx.restore();
+}
+
+/**
  * Updates game logic based on the current game state.
  * Separated cleanly from rendering.
  * @param {number} deltaTime
@@ -532,11 +914,21 @@ function update(deltaTime) {
 
   gameState.elapsedTime += deltaTime;
 
+  if (interactCooldown > 0) {
+    interactCooldown = Math.max(0, interactCooldown - deltaTime);
+  }
+  if (feedbackTimer > 0) {
+    feedbackTimer = Math.max(0, feedbackTimer - deltaTime);
+  }
+
   if (currentState === GAME_STATES.MENU || currentState === GAME_STATES.PLAYING) {
-    for (const drop of gameState.emberDrops) {
-      drop.progress += drop.speed * deltaTime;
-      if (drop.progress >= 1) {
-        drop.progress -= 1;
+    const flowActive = currentState === GAME_STATES.MENU || valveOpen;
+    if (flowActive) {
+      for (const drop of gameState.emberDrops) {
+        drop.progress += drop.speed * deltaTime;
+        if (drop.progress >= 1) {
+          drop.progress -= 1;
+        }
       }
     }
   }
@@ -567,6 +959,14 @@ function drawHUD(ctx) {
 
   ctx.textAlign = "right";
   ctx.fillText(`Lives: ${lives}`, GAME_CONFIG.width - 64, 12);
+
+  // Brief feedback banner for interactions
+  if (feedbackTimer > 0 && feedbackMessage) {
+    ctx.textAlign = "center";
+    ctx.font = "600 14px system-ui, -apple-system, sans-serif";
+    ctx.fillStyle = feedbackColor;
+    ctx.fillText(feedbackMessage, GAME_CONFIG.width / 2, 48);
+  }
   ctx.restore();
 }
 
@@ -624,9 +1024,15 @@ function render() {
   drawRoomBoundaries(ctx);
   drawPlatforms(ctx);
   drawClepsydra(ctx, elapsedTime);
+  drawSwitches(ctx);
+  drawSiphons(ctx);
+  drawControlInstructions(ctx);
 
   if (currentState === GAME_STATES.PLAYING) {
     drawHUD(ctx);
+    canvas.style.cursor = input.mouse.hoveredId ? "pointer" : "default";
+  } else {
+    canvas.style.cursor = "default";
   }
 
   drawStateOverlay(ctx);
@@ -670,6 +1076,10 @@ function initGame() {
   initEmberDrops();
   setCanvasDimensions(canvas, GAME_CONFIG.width, GAME_CONFIG.height);
   window.addEventListener("keydown", handleKeyDown);
+  window.addEventListener("keyup", handleKeyUp);
+  canvas.addEventListener("mousemove", handleMouseMove);
+  canvas.addEventListener("mousedown", handleMouseDown);
+  window.addEventListener("mouseup", handleMouseUp);
 
   setGameState(GAME_STATES.MENU);
   render();
