@@ -17,7 +17,57 @@ const gameState = {
   ctx: null,
   isInitialized: false,
   lastTime: 0,
+  elapsedTime: 0,
+  emberDrops: [],
 };
+
+// Room boundaries, floor, walls, and platforms (all within 960x600)
+const ROOM = {
+  leftWall: { x: 0, y: 0, w: 48, h: 600 },
+  rightWall: { x: 912, y: 0, w: 48, h: 600 },
+  ceiling: { x: 0, y: 0, w: 960, h: 38 },
+  floor: { x: 0, y: 532, w: 960, h: 68 },
+  interior: { x: 48, y: 38, w: 864, h: 494 },
+};
+
+const PLATFORMS = [
+  // Lower flanking forge decks
+  { x: 72, y: 432, w: 190, h: 18, type: "timber" },
+  { x: 698, y: 432, w: 190, h: 18, type: "timber" },
+  // Mid platforms
+  { x: 138, y: 320, w: 185, h: 18, type: "iron" },
+  { x: 637, y: 320, w: 185, h: 18, type: "iron" },
+  // Upper catwalks
+  { x: 72, y: 208, w: 165, h: 18, type: "timber" },
+  { x: 723, y: 208, w: 165, h: 18, type: "timber" },
+];
+
+// Two-node clepsydra layout centered inside the room
+const CLEPSYDRA = {
+  centerX: 480,
+  topY: 72,
+  bottomY: 532,
+  frameWidth: 210,
+  upperNode: { y: 184, rx: 66, ry: 74, fillLevel: 0.72 },
+  lowerNode: { y: 410, rx: 66, ry: 74, fillLevel: 0.28 },
+  neckYTop: 256,
+  neckYBottom: 336,
+};
+
+/**
+ * Seeds the falling ember particles inside the clepsydra neck.
+ */
+function initEmberDrops() {
+  gameState.emberDrops = [];
+  for (let i = 0; i < 18; i++) {
+    gameState.emberDrops.push({
+      progress: i / 18,
+      speed: 0.45 + (i % 5) * 0.08,
+      offsetX: ((i % 3) - 1) * 2.5,
+      size: 1.8 + (i % 3) * 0.8,
+    });
+  }
+}
 
 /**
  * Sets the canvas dimensions.
@@ -31,12 +81,13 @@ function setCanvasDimensions(canvas, width, height) {
 }
 
 /**
- * Draws the game background onto the canvas.
+ * Draws the blacksmith bellows room stone wall background and ambient glow.
  * @param {CanvasRenderingContext2D} ctx
  * @param {number} width
  * @param {number} height
+ * @param {number} time
  */
-function drawBackground(ctx, width, height) {
+function drawBackground(ctx, width, height, time) {
   const { innerColor, midColor, outerColor } = GAME_CONFIG.background;
   const centerX = width / 2;
   const centerY = height / 2;
@@ -45,7 +96,7 @@ function drawBackground(ctx, width, height) {
   const gradient = ctx.createRadialGradient(
     centerX,
     centerY,
-    20,
+    30,
     centerX,
     centerY,
     radius
@@ -56,14 +107,372 @@ function drawBackground(ctx, width, height) {
 
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, width, height);
+
+  // Subtle stone masonry courses on the back wall
+  const brickW = 64;
+  const brickH = 28;
+  ctx.save();
+  ctx.strokeStyle = "rgba(10, 6, 6, 0.45)";
+  ctx.lineWidth = 2;
+  for (let row = 1; row < Math.ceil(ROOM.floor.y / brickH); row++) {
+    const y = row * brickH;
+    const offset = row % 2 === 0 ? 0 : brickW / 2;
+    for (let x = -offset; x < width; x += brickW) {
+      const shade = ((row * 17 + x * 7) % 10) * 0.008;
+      ctx.fillStyle = `rgba(255, 160, 110, ${shade})`;
+      ctx.fillRect(x + 2, y + 2, brickW - 4, brickH - 4);
+      ctx.strokeRect(x, y, brickW, brickH);
+    }
+  }
+  ctx.restore();
+
+  // Pulsing warm forge glow from the bellows alcove on the left
+  const pulse = 0.85 + Math.sin(time * 2.2) * 0.15;
+  const forgeGlow = ctx.createRadialGradient(135, 490, 18, 155, 470, 290);
+  forgeGlow.addColorStop(0, `rgba(255, 120, 40, ${0.28 * pulse})`);
+  forgeGlow.addColorStop(0.5, `rgba(210, 65, 20, ${0.12 * pulse})`);
+  forgeGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = forgeGlow;
+  ctx.fillRect(ROOM.interior.x, ROOM.interior.y, ROOM.interior.w, ROOM.interior.h);
+
+  // Subtle warm glow behind the clepsydra centerpiece
+  const centerGlow = ctx.createRadialGradient(
+    CLEPSYDRA.centerX,
+    296,
+    20,
+    CLEPSYDRA.centerX,
+    296,
+    250
+  );
+  centerGlow.addColorStop(0, `rgba(255, 145, 55, ${0.2 * pulse})`);
+  centerGlow.addColorStop(0.6, "rgba(180, 65, 20, 0.06)");
+  centerGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = centerGlow;
+  ctx.fillRect(ROOM.interior.x, ROOM.interior.y, ROOM.interior.w, ROOM.interior.h);
+
+  // Hanging rafters / timber roof trusses
+  ctx.fillStyle = "#201412";
+  ctx.fillRect(230, ROOM.ceiling.h, 16, 48);
+  ctx.fillRect(714, ROOM.ceiling.h, 16, 48);
+
+  // Hanging chains on either side of the clepsydra
+  drawChain(ctx, 290, ROOM.ceiling.h, 150);
+  drawChain(ctx, 670, ROOM.ceiling.h, 150);
+}
+
+/**
+ * Draws a decorative hanging iron chain.
+ */
+function drawChain(ctx, x, startY, endY) {
+  ctx.save();
+  ctx.strokeStyle = "rgba(110, 88, 80, 0.55)";
+  ctx.lineWidth = 2.5;
+  for (let y = startY; y < endY; y += 12) {
+    ctx.beginPath();
+    ctx.ellipse(x, y + 6, 3.5, 6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws the blacksmith bellows prop and hearth on the left floor.
+ */
+function drawBellowsAndForge(ctx, time) {
+  const breathe = Math.sin(time * 2.2) * 5;
+
+  // Forge hearth base
+  ctx.save();
+  ctx.fillStyle = "#2b1d1b";
+  ctx.fillRect(62, 476, 108, 56);
+  ctx.strokeStyle = "#4d3530";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(62, 476, 108, 56);
+
+  // Glowing coal bed inside the hearth
+  const coalGrad = ctx.createLinearGradient(74, 482, 158, 502);
+  coalGrad.addColorStop(0, "#ff5722");
+  coalGrad.addColorStop(0.5, "#ffb347");
+  coalGrad.addColorStop(1, "#ff4500");
+  ctx.fillStyle = coalGrad;
+  ctx.beginPath();
+  ctx.ellipse(116, 494, 38, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Animated blacksmith bellows body next to the hearth
+  ctx.fillStyle = "#3a251c";
+  ctx.beginPath();
+  ctx.moveTo(170, 500);
+  ctx.lineTo(250, 482 + breathe);
+  ctx.lineTo(256, 524);
+  ctx.lineTo(170, 514);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#6e4c36";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Bellows accordion folds
+  ctx.strokeStyle = "rgba(18, 10, 8, 0.7)";
+  ctx.lineWidth = 1.5;
+  for (let i = 1; i <= 3; i++) {
+    const t = i / 4;
+    const x = 170 + t * 82;
+    const topY = 500 + t * (-18 + breathe);
+    const botY = 514 + t * 10;
+    ctx.beginPath();
+    ctx.moveTo(x, topY);
+    ctx.lineTo(x, botY);
+    ctx.stroke();
+  }
+
+  // Brass nozzle pointing into the forge
+  ctx.fillStyle = "#b87a3b";
+  ctx.fillRect(154, 502, 20, 7);
+
+  // Anvil prop on the right side for room balance
+  const ax = 790;
+  const ay = 532;
+  ctx.fillStyle = "#262326";
+  ctx.fillRect(ax - 22, ay - 14, 44, 14);
+  ctx.fillRect(ax - 12, ay - 30, 24, 16);
+  ctx.beginPath();
+  ctx.moveTo(ax - 34, ay - 30);
+  ctx.lineTo(ax + 30, ay - 30);
+  ctx.lineTo(ax + 44, ay - 42);
+  ctx.lineTo(ax - 34, ay - 42);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#5a5256";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draws the room boundaries (left/right walls, ceiling, floor).
+ */
+function drawRoomBoundaries(ctx) {
+  ctx.save();
+
+  // Ceiling beam
+  ctx.fillStyle = "#1c1312";
+  ctx.fillRect(ROOM.ceiling.x, ROOM.ceiling.y, ROOM.ceiling.w, ROOM.ceiling.h);
+  ctx.fillStyle = "#3a2520";
+  ctx.fillRect(0, ROOM.ceiling.h - 4, ROOM.ceiling.w, 4);
+
+  // Left and right stone walls
+  ctx.fillStyle = "#1f1514";
+  ctx.fillRect(ROOM.leftWall.x, ROOM.leftWall.y, ROOM.leftWall.w, ROOM.leftWall.h);
+  ctx.fillRect(ROOM.rightWall.x, ROOM.rightWall.y, ROOM.rightWall.w, ROOM.rightWall.h);
+
+  // Inner wall bevel highlights
+  ctx.fillStyle = "#4a322c";
+  ctx.fillRect(ROOM.leftWall.w - 4, ROOM.ceiling.h, 4, ROOM.interior.h);
+  ctx.fillRect(ROOM.rightWall.x, ROOM.ceiling.h, 4, ROOM.interior.h);
+
+  // Floor slabs
+  ctx.fillStyle = "#231918";
+  ctx.fillRect(ROOM.floor.x, ROOM.floor.y, ROOM.floor.w, ROOM.floor.h);
+
+  // Top edge rim of the floor
+  ctx.fillStyle = "#6e4736";
+  ctx.fillRect(ROOM.leftWall.w, ROOM.floor.y, ROOM.interior.w, 5);
+
+  // Stone slab seams across the floor
+  ctx.strokeStyle = "#120c0c";
+  ctx.lineWidth = 2;
+  for (let x = ROOM.leftWall.w; x < ROOM.rightWall.x; x += 72) {
+    ctx.beginPath();
+    ctx.moveTo(x, ROOM.floor.y + 5);
+    ctx.lineTo(x, ROOM.floor.y + ROOM.floor.h);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws all floating/mounted platforms inside the room.
+ */
+function drawPlatforms(ctx) {
+  ctx.save();
+  for (const p of PLATFORMS) {
+    if (p.type === "timber") {
+      ctx.fillStyle = "#4b2e21";
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.fillStyle = "#7a4d36";
+      ctx.fillRect(p.x, p.y, p.w, 4);
+      ctx.strokeStyle = "#24140e";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(p.x, p.y, p.w, p.h);
+
+      // Timber support brackets
+      ctx.fillStyle = "#2d1d17";
+      ctx.fillRect(p.x + 12, p.y + p.h, 8, 12);
+      ctx.fillRect(p.x + p.w - 20, p.y + p.h, 8, 12);
+    } else {
+      ctx.fillStyle = "#363136";
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.fillStyle = "#685e64";
+      ctx.fillRect(p.x, p.y, p.w, 3);
+      ctx.strokeStyle = "#1c181b";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(p.x, p.y, p.w, p.h);
+
+      // Rivet accents
+      ctx.fillStyle = "#b5834e";
+      for (let rx = p.x + 14; rx < p.x + p.w - 8; rx += 32) {
+        ctx.beginPath();
+        ctx.arc(rx, p.y + p.h / 2, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws the two-node clepsydra centerpiece with frame, glowing ember nodes, and falling stream.
+ */
+function drawClepsydra(ctx, time) {
+  const { centerX, topY, bottomY, frameWidth, upperNode, lowerNode, neckYTop, neckYBottom } =
+    CLEPSYDRA;
+  const halfW = frameWidth / 2;
+
+  ctx.save();
+
+  // Pedestal base sitting flush on the floor
+  ctx.fillStyle = "#2c2220";
+  ctx.fillRect(centerX - halfW - 14, bottomY - 24, frameWidth + 28, 24);
+  ctx.fillStyle = "#8c6139";
+  ctx.fillRect(centerX - halfW - 6, bottomY - 28, frameWidth + 12, 6);
+
+  // Top crown cap
+  ctx.fillStyle = "#2c2220";
+  ctx.fillRect(centerX - halfW - 10, topY, frameWidth + 20, 22);
+  ctx.fillStyle = "#8c6139";
+  ctx.fillRect(centerX - halfW - 4, topY + 22, frameWidth + 8, 6);
+
+  // Left and right vertical brass frame pillars
+  const leftPillarX = centerX - halfW + 10;
+  const rightPillarX = centerX + halfW - 22;
+  ctx.fillStyle = "#6e4b2a";
+  ctx.fillRect(leftPillarX, topY + 28, 12, bottomY - topY - 56);
+  ctx.fillRect(rightPillarX, topY + 28, 12, bottomY - topY - 56);
+  ctx.fillStyle = "#b5834e";
+  ctx.fillRect(leftPillarX + 2, topY + 28, 3, bottomY - topY - 56);
+  ctx.fillRect(rightPillarX + 2, topY + 28, 3, bottomY - topY - 56);
+
+  // Glass outline path helper for a single node
+  const drawGlassNode = (nodeY, rx, ry, fillRatio, isUpper) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(centerX, nodeY, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 220, 185, 0.06)";
+    ctx.fill();
+
+    // Clip to bulb to draw glowing ember fill
+    ctx.clip();
+    const fillTop = nodeY + ry - fillRatio * (ry * 2);
+    const emberGrad = ctx.createLinearGradient(centerX, fillTop, centerX, nodeY + ry);
+    if (isUpper) {
+      emberGrad.addColorStop(0, "#ffd27a");
+      emberGrad.addColorStop(0.35, "#ff7b29");
+      emberGrad.addColorStop(1, "#a82a10");
+    } else {
+      emberGrad.addColorStop(0, "#ff9f43");
+      emberGrad.addColorStop(0.5, "#d94e1f");
+      emberGrad.addColorStop(1, "#6b1b12");
+    }
+    ctx.fillStyle = emberGrad;
+    ctx.fillRect(centerX - rx, fillTop, rx * 2, nodeY + ry - fillTop + 4);
+
+    // Subtle animated surface shimmer
+    ctx.fillStyle = "rgba(255, 240, 190, 0.25)";
+    ctx.beginPath();
+    ctx.ellipse(centerX, fillTop, rx * 0.9, 5 + Math.sin(time * 3) * 1.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Glass rim & specular highlight
+    ctx.strokeStyle = "rgba(255, 200, 150, 0.55)";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(centerX, nodeY, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(centerX - rx * 0.42, nodeY - ry * 0.18, 6, ry * 0.42, -0.25, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+
+  // Connecting narrow neck channel
+  ctx.fillStyle = "rgba(255, 215, 175, 0.12)";
+  ctx.fillRect(centerX - 11, neckYTop, 22, neckYBottom - neckYTop);
+  ctx.strokeStyle = "rgba(255, 200, 150, 0.55)";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(centerX - 11, neckYTop, 22, neckYBottom - neckYTop);
+
+  // Brass valve collar in the center of the neck
+  const midNeckY = (neckYTop + neckYBottom) / 2;
+  ctx.fillStyle = "#b5834e";
+  ctx.fillRect(centerX - 20, midNeckY - 6, 40, 12);
+  ctx.strokeStyle = "#4d3218";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(centerX - 20, midNeckY - 6, 40, 12);
+
+  // Upper & lower nodes
+  drawGlassNode(upperNode.y, upperNode.rx, upperNode.ry, upperNode.fillLevel, true);
+  drawGlassNode(lowerNode.y, lowerNode.rx, lowerNode.ry, lowerNode.fillLevel, false);
+
+  // Brass collar rings around neck junctions
+  ctx.fillStyle = "#8c6139";
+  ctx.fillRect(centerX - 22, neckYTop - 5, 44, 10);
+  ctx.fillRect(centerX - 22, neckYBottom - 5, 44, 10);
+
+  // Falling ember particles flowing from upper node to lower node
+  const streamStartY = neckYTop - 8;
+  const streamEndY = lowerNode.y + lowerNode.ry * (1 - lowerNode.fillLevel * 1.4);
+  for (const drop of gameState.emberDrops) {
+    const y = streamStartY + drop.progress * (streamEndY - streamStartY);
+    const x = centerX + drop.offsetX;
+    ctx.fillStyle = drop.progress > 0.5 ? "#ffb347" : "#ffd27a";
+    ctx.beginPath();
+    ctx.arc(x, y, drop.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Updates animated scene details.
+ * @param {number} deltaTime
+ */
+function update(deltaTime) {
+  gameState.elapsedTime += deltaTime;
+
+  for (const drop of gameState.emberDrops) {
+    drop.progress += drop.speed * deltaTime;
+    if (drop.progress >= 1) {
+      drop.progress -= 1;
+    }
+  }
 }
 
 /**
  * Renders a single frame.
  */
 function render() {
-  const { ctx, canvas } = gameState;
-  drawBackground(ctx, canvas.width, canvas.height);
+  const { ctx, canvas, elapsedTime } = gameState;
+  drawBackground(ctx, canvas.width, canvas.height, elapsedTime);
+  drawBellowsAndForge(ctx, elapsedTime);
+  drawRoomBoundaries(ctx);
+  drawPlatforms(ctx);
+  drawClepsydra(ctx, elapsedTime);
 }
 
 /**
@@ -74,12 +483,10 @@ function gameLoop(timestamp) {
   if (!gameState.lastTime) {
     gameState.lastTime = timestamp;
   }
-  const deltaTime = (timestamp - gameState.lastTime) / 1000;
+  const deltaTime = Math.min((timestamp - gameState.lastTime) / 1000, 0.05);
   gameState.lastTime = timestamp;
 
-  // Placeholder for future update(deltaTime) logic
-  void deltaTime;
-
+  update(deltaTime);
   render();
   requestAnimationFrame(gameLoop);
 }
@@ -103,8 +510,9 @@ function initGame() {
   gameState.canvas = canvas;
   gameState.ctx = ctx;
 
+  initEmberDrops();
   setCanvasDimensions(canvas, GAME_CONFIG.width, GAME_CONFIG.height);
-  drawBackground(ctx, canvas.width, canvas.height);
+  render();
 
   gameState.isInitialized = true;
   requestAnimationFrame(gameLoop);
