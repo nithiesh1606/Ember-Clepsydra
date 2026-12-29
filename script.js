@@ -35,6 +35,24 @@ let feedbackTimer = 0;
 let siphonPulseTimer = 0;
 let lastSiphonDirection = null;
 let mechanismStatus = "IDLE";
+let dripRateMultiplier = 1.0;
+const BASE_DRIP_RATE = 0.02;
+const MIN_DRIP_RATE = 0.25;
+const MAX_DRIP_RATE = 3.0;
+const DRIP_RATE_STEP = 0.25;
+
+/**
+ * Adjusts the water drip rate multiplier within safe bounds.
+ * @param {number} delta
+ */
+function adjustDripRate(delta) {
+  if (currentState !== GAME_STATES.PLAYING) {
+    return;
+  }
+  const next = Math.round((dripRateMultiplier + delta) * 100) / 100;
+  dripRateMultiplier = Math.max(MIN_DRIP_RATE, Math.min(MAX_DRIP_RATE, next));
+  showFeedback(`Drip Rate: ${dripRateMultiplier.toFixed(2)}x`, "#ffd27a");
+}
 
 /**
  * Computes and returns the current operating status of the Cinder Hearth Clepsydra.
@@ -122,6 +140,41 @@ const SIPHONS = [
 const INTERACT_COOLDOWN = 0.25;
 const SIPHON_TRANSFER = 0.1;
 const MIN_NODE_FILL = 0.08;
+const MAX_NODE_FILL = 0.92;
+
+// Vessel level limits and target detection config
+const VESSEL_TARGETS = {
+  upper: 0.5,
+  lower: 0.5,
+  tolerance: 0.04,
+};
+
+/**
+ * Accurately detects current, min/max, and target status for both vessels.
+ */
+function detectVesselLevels() {
+  const upper = Math.max(MIN_NODE_FILL, Math.min(MAX_NODE_FILL, CLEPSYDRA.upperNode.fillLevel));
+  const lower = Math.max(MIN_NODE_FILL, Math.min(MAX_NODE_FILL, CLEPSYDRA.lowerNode.fillLevel));
+
+  const upperOnTarget = Math.abs(upper - VESSEL_TARGETS.upper) <= VESSEL_TARGETS.tolerance;
+  const lowerOnTarget = Math.abs(lower - VESSEL_TARGETS.lower) <= VESSEL_TARGETS.tolerance;
+
+  return {
+    upper,
+    lower,
+    upperPct: Math.round(upper * 100),
+    lowerPct: Math.round(lower * 100),
+    upperTargetPct: Math.round(VESSEL_TARGETS.upper * 100),
+    lowerTargetPct: Math.round(VESSEL_TARGETS.lower * 100),
+    upperAtMin: upper <= MIN_NODE_FILL + 0.001,
+    upperAtMax: upper >= MAX_NODE_FILL - 0.001,
+    lowerAtMin: lower <= MIN_NODE_FILL + 0.001,
+    lowerAtMax: lower >= MAX_NODE_FILL - 0.001,
+    upperOnTarget,
+    lowerOnTarget,
+    bothOnTarget: upperOnTarget && lowerOnTarget,
+  };
+}
 
 /**
  * Displays a brief feedback message for valid/invalid interactions.
@@ -299,6 +352,7 @@ function startNewGame() {
   timeRemaining = 60;
   bellowsActive = true;
   valveOpen = true;
+  dripRateMultiplier = 1.0;
   interactCooldown = 0;
   feedbackMessage = "";
   feedbackTimer = 0;
@@ -336,6 +390,10 @@ function handleKeyDown(event) {
       triggerSiphon("lower_siphon");
     } else if (key === "e") {
       interactWithTarget(input.mouse.hoveredId);
+    } else if (key === "-" || key === "[") {
+      adjustDripRate(-DRIP_RATE_STEP);
+    } else if (key === "=" || key === "+" || key === "]") {
+      adjustDripRate(DRIP_RATE_STEP);
     }
   } else if (currentState === GAME_STATES.PAUSED) {
     if (key === "p" || key === "escape" || key === "enter") {
@@ -931,7 +989,7 @@ function drawControlInstructions(ctx) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(
-    "Click or press [E] on hover  •  [1] Bellows Switch  •  [2] Valve Switch  •  [Q] Siphon Down  •  [R] Siphon Up  •  [P/Esc] Pause",
+    "Click/[E] Hover  •  [1] Bellows  •  [2] Valve  •  [Q] Siphon Down  •  [R] Siphon Up  •  [-/+] Drip Rate  •  [P/Esc] Pause",
     GAME_CONFIG.width / 2,
     568
   );
@@ -948,7 +1006,7 @@ function drawMechanismStatus(ctx) {
   const boxX = 64;
   const boxY = 58;
   const boxW = 248;
-  const boxH = 66;
+  const boxH = 84;
 
   ctx.save();
   ctx.fillStyle = "rgba(20, 12, 12, 0.78)";
@@ -971,6 +1029,8 @@ function drawMechanismStatus(ctx) {
   ctx.fillStyle = "rgba(244, 230, 216, 0.85)";
   ctx.font = "500 11px system-ui, -apple-system, sans-serif";
   ctx.fillText(`Upper Node: ${upperPct}%   •   Lower Node: ${lowerPct}%`, boxX + 10, boxY + 46);
+  ctx.fillStyle = "#ffd27a";
+  ctx.fillText(`Drip Rate: ${dripRateMultiplier.toFixed(2)}x  [- / +]`, boxX + 10, boxY + 64);
   ctx.restore();
 }
 
@@ -1003,7 +1063,7 @@ function update(deltaTime) {
       (valveOpen && CLEPSYDRA.upperNode.fillLevel > MIN_NODE_FILL);
     if (flowActive) {
       for (const drop of gameState.emberDrops) {
-        drop.progress += drop.speed * deltaTime;
+        drop.progress += drop.speed * dripRateMultiplier * deltaTime;
         if (drop.progress >= 1) {
           drop.progress -= 1;
         }
@@ -1012,9 +1072,9 @@ function update(deltaTime) {
   }
 
   if (currentState === GAME_STATES.PLAYING) {
-    // Passive water drip between connected upper and lower nodes when valve is open
+    // Continuous water drip and accumulation between both connected nodes
     if (valveOpen && CLEPSYDRA.upperNode.fillLevel > MIN_NODE_FILL) {
-      const dripRate = 0.015 * deltaTime;
+      const dripRate = BASE_DRIP_RATE * dripRateMultiplier * deltaTime;
       const transfer = Math.min(dripRate, CLEPSYDRA.upperNode.fillLevel - MIN_NODE_FILL);
       CLEPSYDRA.upperNode.fillLevel -= transfer;
       CLEPSYDRA.lowerNode.fillLevel = Math.min(0.92, CLEPSYDRA.lowerNode.fillLevel + transfer);
