@@ -997,21 +997,101 @@ function drawControlInstructions(ctx) {
 }
 
 /**
+ * Draws vertical vessel level indicators with min/max limits and target markers.
+ * @param {CanvasRenderingContext2D} ctx
+ */
+function drawVesselLevelIndicators(ctx) {
+  const levels = detectVesselLevels();
+  const gaugeW = 14;
+  const gaugeH = 128;
+
+  const drawGauge = (x, centerY, fill, target, onTarget, atLimit, label) => {
+    const topY = centerY - gaugeH / 2;
+
+    ctx.save();
+    // Background track
+    ctx.fillStyle = "rgba(18, 12, 12, 0.85)";
+    ctx.fillRect(x, topY, gaugeW, gaugeH);
+    ctx.strokeStyle = atLimit ? "#ff6b57" : onTarget ? "#9effa9" : "rgba(255, 190, 120, 0.5)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x, topY, gaugeW, gaugeH);
+
+    // Current fill bar
+    const clampedFill = Math.max(0, Math.min(1, fill));
+    const fillH = clampedFill * (gaugeH - 2);
+    ctx.fillStyle = onTarget ? "#72e686" : atLimit ? "#ff6b57" : "#ff9f43";
+    ctx.fillRect(x + 1, topY + gaugeH - 1 - fillH, gaugeW - 2, fillH);
+
+    // Min and Max limit tick lines
+    const maxY = topY + (1 - MAX_NODE_FILL) * gaugeH;
+    const minY = topY + (1 - MIN_NODE_FILL) * gaugeH;
+    ctx.strokeStyle = "rgba(255, 120, 100, 0.9)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x - 3, maxY);
+    ctx.lineTo(x + gaugeW + 3, maxY);
+    ctx.moveTo(x - 3, minY);
+    ctx.lineTo(x + gaugeW + 3, minY);
+    ctx.stroke();
+
+    // Target level band marker
+    const targetY = topY + (1 - target) * gaugeH;
+    ctx.strokeStyle = "#9effa9";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x - 5, targetY);
+    ctx.lineTo(x + gaugeW + 5, targetY);
+    ctx.stroke();
+
+    // Label beneath gauge
+    ctx.fillStyle = onTarget ? "#9effa9" : "rgba(244, 230, 216, 0.9)";
+    ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText(label, x + gaugeW / 2, topY + gaugeH + 5);
+    ctx.fillText(`${Math.round(clampedFill * 100)}%`, x + gaugeW / 2, topY + gaugeH + 17);
+    ctx.restore();
+  };
+
+  // Upper vessel gauge on the left side of the upper node
+  drawGauge(
+    CLEPSYDRA.centerX - CLEPSYDRA.frameWidth / 2 - 26,
+    CLEPSYDRA.upperNode.y,
+    levels.upper,
+    VESSEL_TARGETS.upper,
+    levels.upperOnTarget,
+    levels.upperAtMin || levels.upperAtMax,
+    "UP"
+  );
+
+  // Lower vessel gauge on the right side of the lower node
+  drawGauge(
+    CLEPSYDRA.centerX + CLEPSYDRA.frameWidth / 2 + 12,
+    CLEPSYDRA.lowerNode.y,
+    levels.lower,
+    VESSEL_TARGETS.lower,
+    levels.lowerOnTarget,
+    levels.lowerAtMin || levels.lowerAtMax,
+    "LOW"
+  );
+}
+
+/**
  * Draws the Cinder Hearth Clepsydra operating status readout.
  * @param {CanvasRenderingContext2D} ctx
  */
 function drawMechanismStatus(ctx) {
-  const upperPct = Math.round(CLEPSYDRA.upperNode.fillLevel * 100);
-  const lowerPct = Math.round(CLEPSYDRA.lowerNode.fillLevel * 100);
+  const levels = detectVesselLevels();
   const boxX = 64;
   const boxY = 58;
-  const boxW = 248;
-  const boxH = 84;
+  const boxW = 264;
+  const boxH = 102;
 
   ctx.save();
   ctx.fillStyle = "rgba(20, 12, 12, 0.78)";
   ctx.fillRect(boxX, boxY, boxW, boxH);
-  ctx.strokeStyle = siphonPulseTimer > 0 ? "#9effa9" : "rgba(255, 160, 80, 0.45)";
+  ctx.strokeStyle =
+    levels.bothOnTarget || siphonPulseTimer > 0 ? "#9effa9" : "rgba(255, 160, 80, 0.45)";
   ctx.lineWidth = 1.5;
   ctx.strokeRect(boxX, boxY, boxW, boxH);
 
@@ -1026,11 +1106,27 @@ function drawMechanismStatus(ctx) {
   ctx.font = "600 12px system-ui, -apple-system, sans-serif";
   ctx.fillText(`Status: ${mechanismStatus}`, boxX + 10, boxY + 26);
 
-  ctx.fillStyle = "rgba(244, 230, 216, 0.85)";
+  ctx.fillStyle = levels.upperOnTarget ? "#9effa9" : "rgba(244, 230, 216, 0.85)";
   ctx.font = "500 11px system-ui, -apple-system, sans-serif";
-  ctx.fillText(`Upper Node: ${upperPct}%   •   Lower Node: ${lowerPct}%`, boxX + 10, boxY + 46);
+  ctx.fillText(
+    `Upper: ${levels.upperPct}% (Target ${levels.upperTargetPct}%)`,
+    boxX + 10,
+    boxY + 46
+  );
+
+  ctx.fillStyle = levels.lowerOnTarget ? "#9effa9" : "rgba(244, 230, 216, 0.85)";
+  ctx.fillText(
+    `Lower: ${levels.lowerPct}% (Target ${levels.lowerTargetPct}%)`,
+    boxX + 10,
+    boxY + 62
+  );
+
   ctx.fillStyle = "#ffd27a";
-  ctx.fillText(`Drip Rate: ${dripRateMultiplier.toFixed(2)}x  [- / +]`, boxX + 10, boxY + 64);
+  ctx.fillText(
+    `Drip: ${dripRateMultiplier.toFixed(2)}x [-/+]  •  Limits: 8–92%`,
+    boxX + 10,
+    boxY + 80
+  );
   ctx.restore();
 }
 
@@ -1172,6 +1268,7 @@ function render() {
   drawRoomBoundaries(ctx);
   drawPlatforms(ctx);
   drawClepsydra(ctx, elapsedTime);
+  drawVesselLevelIndicators(ctx);
   drawSwitches(ctx);
   drawSiphons(ctx);
   drawControlInstructions(ctx);
