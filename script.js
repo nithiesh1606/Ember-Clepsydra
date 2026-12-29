@@ -11,7 +11,23 @@ const GAME_CONFIG = {
   },
 };
 
-// Core canvas and game state
+// Game states enum
+const GAME_STATES = Object.freeze({
+  MENU: "MENU",
+  PLAYING: "PLAYING",
+  LEVEL_COMPLETE: "LEVEL_COMPLETE",
+  GAME_OVER: "GAME_OVER",
+  PAUSED: "PAUSED",
+});
+
+// Global game state variables
+let currentState = GAME_STATES.MENU;
+let score = 0;
+let level = 1;
+let lives = 3;
+let timeRemaining = 60;
+
+// Core canvas and runtime state
 const gameState = {
   canvas: null,
   ctx: null,
@@ -20,6 +36,62 @@ const gameState = {
   elapsedTime: 0,
   emberDrops: [],
 };
+
+/**
+ * Transitions the game to a new state.
+ * @param {string} newState - One of GAME_STATES values
+ */
+function setGameState(newState) {
+  if (!Object.values(GAME_STATES).includes(newState)) {
+    console.warn(`Unknown game state: ${newState}`);
+    return;
+  }
+  currentState = newState;
+}
+
+/**
+ * Resets run variables and starts playing.
+ */
+function startNewGame() {
+  score = 0;
+  level = 1;
+  lives = 3;
+  timeRemaining = 60;
+  CLEPSYDRA.upperNode.fillLevel = 0.72;
+  CLEPSYDRA.lowerNode.fillLevel = 0.28;
+  setGameState(GAME_STATES.PLAYING);
+}
+
+/**
+ * Handles keyboard shortcuts for state transitions.
+ * @param {KeyboardEvent} event
+ */
+function handleKeyDown(event) {
+  const key = event.key.toLowerCase();
+
+  if (currentState === GAME_STATES.MENU) {
+    if (key === "enter" || key === " ") {
+      event.preventDefault();
+      startNewGame();
+    }
+  } else if (currentState === GAME_STATES.PLAYING) {
+    if (key === "p" || key === "escape") {
+      setGameState(GAME_STATES.PAUSED);
+    }
+  } else if (currentState === GAME_STATES.PAUSED) {
+    if (key === "p" || key === "escape" || key === "enter") {
+      setGameState(GAME_STATES.PLAYING);
+    }
+  } else if (
+    currentState === GAME_STATES.LEVEL_COMPLETE ||
+    currentState === GAME_STATES.GAME_OVER
+  ) {
+    if (key === "enter" || key === " ") {
+      event.preventDefault();
+      startNewGame();
+    }
+  }
+}
 
 // Room boundaries, floor, walls, and platforms (all within 960x600)
 const ROOM = {
@@ -449,22 +521,101 @@ function drawClepsydra(ctx, time) {
 }
 
 /**
- * Updates animated scene details.
+ * Updates game logic based on the current game state.
+ * Separated cleanly from rendering.
  * @param {number} deltaTime
  */
 function update(deltaTime) {
+  if (currentState === GAME_STATES.PAUSED) {
+    return;
+  }
+
   gameState.elapsedTime += deltaTime;
 
-  for (const drop of gameState.emberDrops) {
-    drop.progress += drop.speed * deltaTime;
-    if (drop.progress >= 1) {
-      drop.progress -= 1;
+  if (currentState === GAME_STATES.MENU || currentState === GAME_STATES.PLAYING) {
+    for (const drop of gameState.emberDrops) {
+      drop.progress += drop.speed * deltaTime;
+      if (drop.progress >= 1) {
+        drop.progress -= 1;
+      }
+    }
+  }
+
+  if (currentState === GAME_STATES.PLAYING) {
+    timeRemaining = Math.max(0, timeRemaining - deltaTime);
+    if (timeRemaining <= 0) {
+      setGameState(GAME_STATES.GAME_OVER);
     }
   }
 }
 
 /**
- * Renders a single frame.
+ * Draws the HUD during gameplay.
+ * @param {CanvasRenderingContext2D} ctx
+ */
+function drawHUD(ctx) {
+  ctx.save();
+  ctx.font = "600 15px system-ui, -apple-system, sans-serif";
+  ctx.fillStyle = "rgba(244, 230, 216, 0.9)";
+  ctx.textBaseline = "top";
+
+  ctx.textAlign = "left";
+  ctx.fillText(`Level ${level}   Score: ${score}`, 64, 12);
+
+  ctx.textAlign = "center";
+  ctx.fillText(`Time: ${Math.ceil(timeRemaining)}s`, GAME_CONFIG.width / 2, 12);
+
+  ctx.textAlign = "right";
+  ctx.fillText(`Lives: ${lives}`, GAME_CONFIG.width - 64, 12);
+  ctx.restore();
+}
+
+/**
+ * Draws an overlay screen for non-playing states.
+ * @param {CanvasRenderingContext2D} ctx
+ */
+function drawStateOverlay(ctx) {
+  if (currentState === GAME_STATES.PLAYING) {
+    return;
+  }
+
+  let title = "";
+  let subtitle = "";
+
+  if (currentState === GAME_STATES.MENU) {
+    title = "EMBER CLEPSYDRA";
+    subtitle = "Press Enter or Space to Start";
+  } else if (currentState === GAME_STATES.PAUSED) {
+    title = "PAUSED";
+    subtitle = "Press P or Escape to Resume";
+  } else if (currentState === GAME_STATES.LEVEL_COMPLETE) {
+    title = "LEVEL COMPLETE";
+    subtitle = `Score: ${score} — Press Enter or Space to Continue`;
+  } else if (currentState === GAME_STATES.GAME_OVER) {
+    title = "GAME OVER";
+    subtitle = `Final Score: ${score} — Press Enter or Space to Retry`;
+  }
+
+  ctx.save();
+  ctx.fillStyle = "rgba(10, 6, 6, 0.58)";
+  ctx.fillRect(0, 0, GAME_CONFIG.width, GAME_CONFIG.height);
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  ctx.fillStyle = "#ffd27a";
+  ctx.font = "700 44px system-ui, -apple-system, sans-serif";
+  ctx.fillText(title, GAME_CONFIG.width / 2, GAME_CONFIG.height / 2 - 22);
+
+  ctx.fillStyle = "#f4e6d8";
+  ctx.font = "500 18px system-ui, -apple-system, sans-serif";
+  ctx.fillText(subtitle, GAME_CONFIG.width / 2, GAME_CONFIG.height / 2 + 28);
+  ctx.restore();
+}
+
+/**
+ * Renders the current frame.
+ * Separated cleanly from update logic.
  */
 function render() {
   const { ctx, canvas, elapsedTime } = gameState;
@@ -473,10 +624,16 @@ function render() {
   drawRoomBoundaries(ctx);
   drawPlatforms(ctx);
   drawClepsydra(ctx, elapsedTime);
+
+  if (currentState === GAME_STATES.PLAYING) {
+    drawHUD(ctx);
+  }
+
+  drawStateOverlay(ctx);
 }
 
 /**
- * Main game loop.
+ * Main game loop using requestAnimationFrame.
  * @param {number} timestamp
  */
 function gameLoop(timestamp) {
@@ -512,6 +669,9 @@ function initGame() {
 
   initEmberDrops();
   setCanvasDimensions(canvas, GAME_CONFIG.width, GAME_CONFIG.height);
+  window.addEventListener("keydown", handleKeyDown);
+
+  setGameState(GAME_STATES.MENU);
   render();
 
   gameState.isInitialized = true;
