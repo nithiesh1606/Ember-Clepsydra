@@ -32,6 +32,7 @@ let interactCooldown = 0;
 let feedbackMessage = "";
 let feedbackColor = "#ffd27a";
 let feedbackTimer = 0;
+let failureReason = "";
 let timingFlashColor = "#9effa9";
 let timingFlashAlpha = 0;
 let siphonPulseTimer = 0;
@@ -1688,6 +1689,8 @@ function update(deltaTime) {
           timingFlashAlpha = 0.45;
           showFeedback("Hit by dying charcoal draft! (-1 Life)", "#ff6b57");
           if (lives <= 0) {
+            failureReason = "Eliminated by charcoal draft!";
+            playSound("hit");
             setGameState(GAME_STATES.GAME_OVER);
           }
         }
@@ -1704,6 +1707,8 @@ function update(deltaTime) {
 
     timeRemaining = Math.max(0, timeRemaining - deltaTime);
     if (timeRemaining <= 0) {
+      failureReason = "Time ran out!";
+      playSound("error");
       setGameState(GAME_STATES.GAME_OVER);
     }
   }
@@ -1844,11 +1849,11 @@ function drawStateOverlay(ctx) {
     title = "PAUSED";
     subtitle = "Press P or Escape to Resume";
   } else if (currentState === GAME_STATES.LEVEL_COMPLETE) {
-    title = "LEVEL COMPLETE";
-    subtitle = `Score: ${score} — Press Enter or Space to Continue`;
+    title = `LEVEL ${level} COMPLETE!`;
+    subtitle = `Score: ${score}  •  Press Enter or Space for Level ${level + 1}`;
   } else if (currentState === GAME_STATES.GAME_OVER) {
     title = "GAME OVER";
-    subtitle = `Final Score: ${score} — Press Enter or Space to Retry`;
+    subtitle = `${failureReason || "Challenge failed"}  •  Score: ${score}  •  Press Enter or Space to Retry`;
   }
 
   ctx.save();
