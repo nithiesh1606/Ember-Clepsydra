@@ -206,6 +206,48 @@ const SIPHONS = [
   },
 ];
 
+// Controllable player inside the bellows room
+const PLAYER = {
+  x: 468,
+  y: 500,
+  w: 24,
+  h: 32,
+  speed: 240,
+  invulnTimer: 0,
+};
+
+// Dying charcoal draft hazard zones with horizontal detection & collision
+const CHARCOAL_DRAFTS = [
+  {
+    id: "left_draft",
+    label: "CHARCOAL DRAFT",
+    x: 48,
+    y: 454,
+    w: 220,
+    h: 78,
+    isActive: false,
+    cycleTimer: 0,
+    warningTime: 1.5,
+    activeTime: 2.5,
+    idleTime: 3.5,
+    phase: "IDLE",
+  },
+  {
+    id: "right_draft",
+    label: "CHARCOAL DRAFT",
+    x: 692,
+    y: 454,
+    w: 220,
+    h: 78,
+    isActive: false,
+    cycleTimer: 2.5,
+    warningTime: 1.5,
+    activeTime: 2.5,
+    idleTime: 3.5,
+    phase: "IDLE",
+  },
+];
+
 // Interactive gate objects linked to upper and lower vessel target levels
 const GATES = [
   {
@@ -547,6 +589,15 @@ function startNewGame() {
     g.isOpen = false;
     g.openAmount = 0;
   });
+  PLAYER.x = 468;
+  PLAYER.y = 500;
+  PLAYER.invulnTimer = 0;
+  CHARCOAL_DRAFTS[0].cycleTimer = 0;
+  CHARCOAL_DRAFTS[0].phase = "IDLE";
+  CHARCOAL_DRAFTS[0].isActive = false;
+  CHARCOAL_DRAFTS[1].cycleTimer = 2.5;
+  CHARCOAL_DRAFTS[1].phase = "IDLE";
+  CHARCOAL_DRAFTS[1].isActive = false;
   CLEPSYDRA.upperNode.fillLevel = 0.72;
   CLEPSYDRA.lowerNode.fillLevel = 0.28;
   setGameState(GAME_STATES.PLAYING);
@@ -1422,6 +1473,54 @@ function update(deltaTime) {
       gate.openAmount += (targetOpen - gate.openAmount) * Math.min(1, deltaTime * 8);
     }
 
+    // Update player horizontal movement (A/D or ArrowLeft/ArrowRight)
+    if (PLAYER.invulnTimer > 0) {
+      PLAYER.invulnTimer = Math.max(0, PLAYER.invulnTimer - deltaTime);
+    }
+    let moveX = 0;
+    if (input.keys.has("a") || input.keys.has("arrowleft")) moveX -= 1;
+    if (input.keys.has("d") || input.keys.has("arrowright")) moveX += 1;
+    PLAYER.x += moveX * PLAYER.speed * deltaTime;
+    PLAYER.x = Math.max(
+      ROOM.leftWall.w + 4,
+      Math.min(ROOM.rightWall.x - PLAYER.w - 4, PLAYER.x)
+    );
+
+    // Update dying charcoal draft hazard zones & horizontal collision detection
+    for (const draft of CHARCOAL_DRAFTS) {
+      const cycleTotal = draft.idleTime + draft.warningTime + draft.activeTime;
+      draft.cycleTimer = (draft.cycleTimer + deltaTime) % cycleTotal;
+
+      if (draft.cycleTimer < draft.idleTime) {
+        draft.phase = "IDLE";
+        draft.isActive = false;
+      } else if (draft.cycleTimer < draft.idleTime + draft.warningTime) {
+        draft.phase = "WARNING";
+        draft.isActive = false;
+      } else {
+        draft.phase = "ACTIVE";
+        draft.isActive = true;
+      }
+
+      // Horizontal overlap check with the player
+      if (draft.isActive && PLAYER.invulnTimer <= 0) {
+        const horizOverlap =
+          PLAYER.x + PLAYER.w > draft.x && PLAYER.x < draft.x + draft.w;
+        const vertOverlap =
+          PLAYER.y + PLAYER.h > draft.y && PLAYER.y < draft.y + draft.h;
+        if (horizOverlap && vertOverlap) {
+          lives = Math.max(0, lives - 1);
+          PLAYER.invulnTimer = 1.4;
+          timingFlashColor = "#ff4d3d";
+          timingFlashAlpha = 0.45;
+          showFeedback("Hit by dying charcoal draft! (-1 Life)", "#ff6b57");
+          if (lives <= 0) {
+            setGameState(GAME_STATES.GAME_OVER);
+          }
+        }
+      }
+    }
+
     if (GATES.every((g) => g.isOpen)) {
       setGameState(GAME_STATES.LEVEL_COMPLETE);
     }
@@ -1639,6 +1738,82 @@ function drawGates(ctx) {
 }
 
 /**
+ * Draws the dying charcoal draft hazard zones and their warning indicators.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} time
+ */
+function drawCharcoalDrafts(ctx, time) {
+  ctx.save();
+  for (const draft of CHARCOAL_DRAFTS) {
+    if (draft.phase === "WARNING") {
+      const blink = 0.5 + 0.5 * Math.sin(time * 16);
+      ctx.fillStyle = `rgba(255, 160, 60, ${0.12 + blink * 0.14})`;
+      ctx.fillRect(draft.x, draft.y, draft.w, draft.h);
+      ctx.strokeStyle = `rgba(255, 190, 80, ${0.55 + blink * 0.35})`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(draft.x, draft.y, draft.w, draft.h);
+
+      ctx.fillStyle = "#ffd27a";
+      ctx.font = "700 12px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("⚠ DRAFT INCOMING", draft.x + draft.w / 2, draft.y + 18);
+    } else if (draft.phase === "ACTIVE") {
+      const grad = ctx.createLinearGradient(draft.x, draft.y, draft.x + draft.w, draft.y);
+      grad.addColorStop(0, "rgba(255, 75, 45, 0.45)");
+      grad.addColorStop(0.5, "rgba(95, 35, 30, 0.58)");
+      grad.addColorStop(1, "rgba(255, 75, 45, 0.45)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(draft.x, draft.y, draft.w, draft.h);
+
+      // Horizontal ash/draft streaks
+      ctx.strokeStyle = "rgba(255, 150, 90, 0.55)";
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i++) {
+        const sy = draft.y + 18 + i * 16;
+        const offset = ((time * 220 + i * 45) % draft.w);
+        const sx = draft.x + offset;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(Math.min(draft.x + draft.w, sx + 28), sy);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = "#ff9a8a";
+      ctx.font = "700 12px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("⚠ DANGER: CHARCOAL DRAFT", draft.x + draft.w / 2, draft.y + 18);
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws the controllable player character on the room floor.
+ * @param {CanvasRenderingContext2D} ctx
+ */
+function drawPlayer(ctx) {
+  ctx.save();
+  if (PLAYER.invulnTimer > 0 && Math.floor(PLAYER.invulnTimer * 10) % 2 === 0) {
+    ctx.globalAlpha = 0.45;
+  }
+  // Body cloak
+  ctx.fillStyle = "#3c5a75";
+  ctx.fillRect(PLAYER.x, PLAYER.y + 10, PLAYER.w, PLAYER.h - 10);
+  // Head
+  ctx.fillStyle = "#f2c9a0";
+  ctx.beginPath();
+  ctx.arc(PLAYER.x + PLAYER.w / 2, PLAYER.y + 8, 7, 0, Math.PI * 2);
+  ctx.fill();
+  // Highlight outline
+  ctx.strokeStyle = "#ffd27a";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(PLAYER.x, PLAYER.y + 10, PLAYER.w, PLAYER.h - 10);
+  ctx.restore();
+}
+
+/**
  * Renders the current frame.
  * Separated cleanly from update logic.
  */
@@ -1654,6 +1829,8 @@ function render() {
   drawSwitches(ctx);
   drawSiphons(ctx);
   drawGates(ctx);
+  drawCharcoalDrafts(ctx, elapsedTime);
+  drawPlayer(ctx);
   drawControlInstructions(ctx);
 
   if (currentState === GAME_STATES.PLAYING) {
