@@ -1734,6 +1734,87 @@ function drawHUD(ctx) {
   ctx.textAlign = "right";
   ctx.fillText(`Lives: ${lives}`, GAME_CONFIG.width - 64, 12);
 
+  // Right-side HUD card: Siphon status, Gate status, Hazard warnings & Progress
+  const cardW = 248;
+  const cardH = 122;
+  const cardX = GAME_CONFIG.width - 64 - cardW;
+  const cardY = 58;
+
+  const levels = detectVesselLevels();
+  const rightMirror = getMirrorBySwitchId("valve_switch");
+  const leftMirror = getMirrorBySwitchId("bellows_switch");
+  const downReady = valveOpen && isMirrorAligned(rightMirror) && levels.upper > MIN_NODE_FILL;
+  const upReady = bellowsActive && isMirrorAligned(leftMirror) && levels.lower > MIN_NODE_FILL;
+
+  const upperGate = GATES[0];
+  const lowerGate = GATES[1];
+  const openCount = GATES.filter((g) => g.isOpen).length;
+  const anyActiveDraft = CHARCOAL_DRAFTS.some((d) => d.phase === "ACTIVE");
+  const anyWarningDraft = CHARCOAL_DRAFTS.some((d) => d.phase === "WARNING");
+
+  ctx.fillStyle = "rgba(20, 12, 12, 0.78)";
+  ctx.fillRect(cardX, cardY, cardW, cardH);
+  ctx.strokeStyle = anyActiveDraft
+    ? "#ff6b57"
+    : anyWarningDraft
+      ? "#ffd27a"
+      : "rgba(255, 160, 80, 0.45)";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(cardX, cardY, cardW, cardH);
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#ffd27a";
+  ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+  ctx.fillText("OBJECTIVE & STATUS", cardX + 10, cardY + 8);
+
+  ctx.font = "500 11px system-ui, -apple-system, sans-serif";
+  ctx.fillStyle = downReady || upReady ? "#9effa9" : "#ff9a8a";
+  ctx.fillText(
+    `Siphons: DOWN ${downReady ? "OK" : "BLK"}  •  UP ${upReady ? "OK" : "BLK"}`,
+    cardX + 10,
+    cardY + 26
+  );
+
+  const gText = (g) => (g.isOpen ? "OPEN" : isGateRequirementMet(g) ? "READY" : "LOCK");
+  ctx.fillStyle = openCount === 2 ? "#9effa9" : "#f4e6d8";
+  ctx.fillText(
+    `Gates: [G] ${gText(upperGate)}  •  [H] ${gText(lowerGate)}`,
+    cardX + 10,
+    cardY + 44
+  );
+
+  if (level <= 1) {
+    ctx.fillStyle = "rgba(158, 255, 169, 0.9)";
+    ctx.fillText("Hazards: OFF (Intro Room)", cardX + 10, cardY + 62);
+  } else if (anyActiveDraft) {
+    ctx.fillStyle = "#ff6b57";
+    ctx.fillText("⚠ HAZARD: ACTIVE DRAFT!", cardX + 10, cardY + 62);
+  } else if (anyWarningDraft) {
+    ctx.fillStyle = "#ffd27a";
+    ctx.fillText("⚠ HAZARD: DRAFT INCOMING", cardX + 10, cardY + 62);
+  } else {
+    ctx.fillStyle = "rgba(244, 230, 216, 0.85)";
+    ctx.fillText("Hazards: CLEAR (watch floor)", cardX + 10, cardY + 62);
+  }
+
+  // Progress bar for opening both gates
+  ctx.fillStyle = "#ffd27a";
+  ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+  ctx.fillText(`Progress: ${openCount}/2 Gates Open`, cardX + 10, cardY + 82);
+
+  const barX = cardX + 10;
+  const barY = cardY + 98;
+  const barW = cardW - 20;
+  const barH = 12;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+  ctx.fillRect(barX, barY, barW, barH);
+  ctx.fillStyle = openCount === 2 ? "#72e686" : "#ff9f43";
+  ctx.fillRect(barX, barY, barW * (openCount / 2), barH);
+  ctx.strokeStyle = "rgba(255, 200, 140, 0.5)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(barX, barY, barW, barH);
+
   // Brief feedback banner for interactions
   if (feedbackTimer > 0 && feedbackMessage) {
     ctx.textAlign = "center";
