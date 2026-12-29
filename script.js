@@ -137,6 +137,75 @@ const SIPHONS = [
   },
 ];
 
+// Interactive gate objects linked to upper and lower vessel target levels
+const GATES = [
+  {
+    id: "upper_gate",
+    label: "Upper Gate [G]",
+    x: 280,
+    y: 452,
+    w: 28,
+    h: 80,
+    vessel: "upper",
+    isOpen: false,
+    openAmount: 0,
+    hotkey: "g",
+  },
+  {
+    id: "lower_gate",
+    label: "Lower Gate [H]",
+    x: 652,
+    y: 452,
+    w: 28,
+    h: 80,
+    vessel: "lower",
+    isOpen: false,
+    openAmount: 0,
+    hotkey: "h",
+  },
+];
+
+/**
+ * Checks whether a gate's linked vessel level requirement is met.
+ * @param {object} gate
+ * @returns {boolean}
+ */
+function isGateRequirementMet(gate) {
+  const levels = detectVesselLevels();
+  return gate.vessel === "upper" ? levels.upperOnTarget : levels.lowerOnTarget;
+}
+
+/**
+ * Attempts to open or close a gate based on its linked vessel level.
+ * @param {string} id
+ */
+function triggerGate(id) {
+  if (currentState !== GAME_STATES.PLAYING) {
+    return;
+  }
+  const gate = GATES.find((g) => g.id === id);
+  if (!gate) return;
+
+  if (gate.isOpen) {
+    gate.isOpen = false;
+    showFeedback(`${gate.label.split(" [")[0]} closed`, "#c8b6a6");
+    return;
+  }
+
+  if (!isGateRequirementMet(gate)) {
+    const targetPct = Math.round(VESSEL_TARGETS[gate.vessel] * 100);
+    showFeedback(
+      `${gate.label.split(" [")[0]} locked: ${gate.vessel.toUpperCase()} node must be ~${targetPct}%`,
+      "#ff6b57"
+    );
+    return;
+  }
+
+  gate.isOpen = true;
+  score += 25;
+  showFeedback(`${gate.label.split(" [")[0]} OPENED! (+25)`, "#9effa9");
+}
+
 const INTERACT_COOLDOWN = 0.25;
 const SIPHON_TRANSFER = 0.1;
 const MIN_NODE_FILL = 0.08;
@@ -215,6 +284,11 @@ function findHoveredInteractable() {
   for (const sp of SIPHONS) {
     if (Math.hypot(x - sp.x, y - sp.y) <= sp.radius + 8) {
       return sp.id;
+    }
+  }
+  for (const g of GATES) {
+    if (x >= g.x - 6 && x <= g.x + g.w + 6 && y >= g.y - 6 && y <= g.y + g.h + 6) {
+      return g.id;
     }
   }
   return null;
@@ -317,6 +391,8 @@ function interactWithTarget(targetId) {
     triggerSwitch(targetId);
   } else if (SIPHONS.some((s) => s.id === targetId)) {
     triggerSiphon(targetId);
+  } else if (GATES.some((g) => g.id === targetId)) {
+    triggerGate(targetId);
   }
 }
 
@@ -359,6 +435,10 @@ function startNewGame() {
   SWITCHES.forEach((sw) => {
     sw.isOn = true;
   });
+  GATES.forEach((g) => {
+    g.isOpen = false;
+    g.openAmount = 0;
+  });
   CLEPSYDRA.upperNode.fillLevel = 0.72;
   CLEPSYDRA.lowerNode.fillLevel = 0.28;
   setGameState(GAME_STATES.PLAYING);
@@ -394,6 +474,10 @@ function handleKeyDown(event) {
       adjustDripRate(-DRIP_RATE_STEP);
     } else if (key === "=" || key === "+" || key === "]") {
       adjustDripRate(DRIP_RATE_STEP);
+    } else if (key === "g") {
+      triggerGate("upper_gate");
+    } else if (key === "h") {
+      triggerGate("lower_gate");
     }
   } else if (currentState === GAME_STATES.PAUSED) {
     if (key === "p" || key === "escape" || key === "enter") {
@@ -1173,7 +1257,24 @@ function update(deltaTime) {
       const dripRate = BASE_DRIP_RATE * dripRateMultiplier * deltaTime;
       const transfer = Math.min(dripRate, CLEPSYDRA.upperNode.fillLevel - MIN_NODE_FILL);
       CLEPSYDRA.upperNode.fillLevel -= transfer;
-      CLEPSYDRA.lowerNode.fillLevel = Math.min(0.92, CLEPSYDRA.lowerNode.fillLevel + transfer);
+      CLEPSYDRA.lowerNode.fillLevel = Math.min(MAX_NODE_FILL, CLEPSYDRA.lowerNode.fillLevel + transfer);
+    }
+
+    // Update interactive gates linked to vessel levels
+    for (const gate of GATES) {
+      if (gate.isOpen && !isGateRequirementMet(gate)) {
+        gate.isOpen = false;
+        showFeedback(
+          `${gate.label.split(" [")[0]} closed: vessel left target!`,
+          "#ff9a8a"
+        );
+      }
+      const targetOpen = gate.isOpen ? 1 : 0;
+      gate.openAmount += (targetOpen - gate.openAmount) * Math.min(1, deltaTime * 8);
+    }
+
+    if (GATES.every((g) => g.isOpen)) {
+      setGameState(GAME_STATES.LEVEL_COMPLETE);
     }
 
     timeRemaining = Math.max(0, timeRemaining - deltaTime);
@@ -1258,6 +1359,67 @@ function drawStateOverlay(ctx) {
 }
 
 /**
+ * Draws the interactive gate objects connected to vessel levels.
+ * @param {CanvasRenderingContext2D} ctx
+ */
+function drawGates(ctx) {
+  ctx.save();
+  for (const gate of GATES) {
+    const unlocked = isGateRequirementMet(gate);
+    const isHovered = currentState === GAME_STATES.PLAYING && input.mouse.hoveredId === gate.id;
+
+    // Stone archway frame
+    ctx.fillStyle = "#2b201e";
+    ctx.fillRect(gate.x - 4, gate.y - 8, gate.w + 8, 8);
+
+    // Gate door slides upward as openAmount approaches 1
+    const doorHeight = gate.h * (1 - gate.openAmount * 0.88);
+    ctx.fillStyle = gate.isOpen ? "#2a4a30" : unlocked ? "#4f3a26" : "#3a2323";
+    ctx.fillRect(gate.x, gate.y, gate.w, doorHeight);
+
+    ctx.strokeStyle = isHovered
+      ? unlocked || gate.isOpen
+        ? "#9effa9"
+        : "#ff6b57"
+      : gate.isOpen
+        ? "#72e686"
+        : unlocked
+          ? "#ffd27a"
+          : "#7a4a45";
+    ctx.lineWidth = isHovered ? 3 : 2;
+    ctx.strokeRect(gate.x, gate.y, gate.w, doorHeight);
+
+    // Iron bars across the closed portion of the gate
+    if (doorHeight > 16) {
+      ctx.strokeStyle = "rgba(18, 12, 12, 0.7)";
+      ctx.lineWidth = 2;
+      for (let by = gate.y + 14; by < gate.y + doorHeight - 4; by += 14) {
+        ctx.beginPath();
+        ctx.moveTo(gate.x + 2, by);
+        ctx.lineTo(gate.x + gate.w - 2, by);
+        ctx.stroke();
+      }
+    }
+
+    // Status indicator lamp above gate
+    ctx.fillStyle = gate.isOpen ? "#72e686" : unlocked ? "#ffd27a" : "#ff6b57";
+    ctx.beginPath();
+    ctx.arc(gate.x + gate.w / 2, gate.y - 4, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Label
+    ctx.fillStyle = gate.isOpen ? "#9effa9" : unlocked ? "#ffd27a" : "rgba(244, 230, 216, 0.8)";
+    ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    const statusText = gate.isOpen ? "OPEN" : unlocked ? "READY" : "LOCKED";
+    ctx.fillText(gate.label, gate.x + gate.w / 2, gate.y - 24);
+    ctx.fillText(statusText, gate.x + gate.w / 2, gate.y - 12);
+  }
+  ctx.restore();
+}
+
+/**
  * Renders the current frame.
  * Separated cleanly from update logic.
  */
@@ -1271,6 +1433,7 @@ function render() {
   drawVesselLevelIndicators(ctx);
   drawSwitches(ctx);
   drawSiphons(ctx);
+  drawGates(ctx);
   drawControlInstructions(ctx);
 
   if (currentState === GAME_STATES.PLAYING) {
