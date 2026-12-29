@@ -32,6 +32,38 @@ let interactCooldown = 0;
 let feedbackMessage = "";
 let feedbackColor = "#ffd27a";
 let feedbackTimer = 0;
+let siphonPulseTimer = 0;
+let lastSiphonDirection = null;
+let mechanismStatus = "IDLE";
+
+/**
+ * Computes and returns the current operating status of the Cinder Hearth Clepsydra.
+ * @returns {string}
+ */
+function getMechanismStatus() {
+  if (currentState === GAME_STATES.PAUSED) {
+    return "PAUSED";
+  }
+  if (currentState !== GAME_STATES.PLAYING) {
+    return "STANDBY";
+  }
+  if (siphonPulseTimer > 0) {
+    return lastSiphonDirection === "down" ? "SIPHONING DOWN" : "SIPHONING UP";
+  }
+  if (!valveOpen && !bellowsActive) {
+    return "HALTED (VALVE CLOSED, BELLOWS OFF)";
+  }
+  if (!valveOpen) {
+    return "VALVE CLOSED";
+  }
+  if (CLEPSYDRA.upperNode.fillLevel <= MIN_NODE_FILL) {
+    return "UPPER NODE EMPTY";
+  }
+  if (bellowsActive) {
+    return "DRIPPING • BELLOWS ACTIVE";
+  }
+  return "DRIPPING";
+}
 
 // Input state (keyboard + mouse)
 const input = {
@@ -194,9 +226,11 @@ function triggerSiphon(id) {
     const amount = Math.min(SIPHON_TRANSFER, CLEPSYDRA.upperNode.fillLevel - MIN_NODE_FILL);
     CLEPSYDRA.upperNode.fillLevel -= amount;
     CLEPSYDRA.lowerNode.fillLevel = Math.min(0.92, CLEPSYDRA.lowerNode.fillLevel + amount);
+    siphonPulseTimer = 0.7;
+    lastSiphonDirection = "down";
     score += 10;
     interactCooldown = INTERACT_COOLDOWN;
-    showFeedback("Siphoned ember down (+10)", "#9effa9");
+    showFeedback("Siphoned water down (+10)", "#9effa9");
   } else {
     if (!bellowsActive) {
       showFeedback("Cannot siphon up: Bellows is OFF!", "#ff6b57");
@@ -212,9 +246,11 @@ function triggerSiphon(id) {
     const amount = Math.min(SIPHON_TRANSFER, CLEPSYDRA.lowerNode.fillLevel - MIN_NODE_FILL);
     CLEPSYDRA.lowerNode.fillLevel -= amount;
     CLEPSYDRA.upperNode.fillLevel = Math.min(0.92, CLEPSYDRA.upperNode.fillLevel + amount);
+    siphonPulseTimer = 0.7;
+    lastSiphonDirection = "up";
     score += 10;
     interactCooldown = INTERACT_COOLDOWN;
-    showFeedback("Pumped ember up (+10)", "#9effa9");
+    showFeedback("Pumped water up (+10)", "#9effa9");
   }
 }
 
@@ -903,12 +939,49 @@ function drawControlInstructions(ctx) {
 }
 
 /**
+ * Draws the Cinder Hearth Clepsydra operating status readout.
+ * @param {CanvasRenderingContext2D} ctx
+ */
+function drawMechanismStatus(ctx) {
+  const upperPct = Math.round(CLEPSYDRA.upperNode.fillLevel * 100);
+  const lowerPct = Math.round(CLEPSYDRA.lowerNode.fillLevel * 100);
+  const boxX = 64;
+  const boxY = 58;
+  const boxW = 248;
+  const boxH = 66;
+
+  ctx.save();
+  ctx.fillStyle = "rgba(20, 12, 12, 0.78)";
+  ctx.fillRect(boxX, boxY, boxW, boxH);
+  ctx.strokeStyle = siphonPulseTimer > 0 ? "#9effa9" : "rgba(255, 160, 80, 0.45)";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+
+  ctx.fillStyle = "#ffd27a";
+  ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+  ctx.fillText("CINDER HEARTH CLEPSYDRA", boxX + 10, boxY + 8);
+
+  ctx.fillStyle = siphonPulseTimer > 0 ? "#9effa9" : valveOpen ? "#f4e6d8" : "#ff8a75";
+  ctx.font = "600 12px system-ui, -apple-system, sans-serif";
+  ctx.fillText(`Status: ${mechanismStatus}`, boxX + 10, boxY + 26);
+
+  ctx.fillStyle = "rgba(244, 230, 216, 0.85)";
+  ctx.font = "500 11px system-ui, -apple-system, sans-serif";
+  ctx.fillText(`Upper Node: ${upperPct}%   •   Lower Node: ${lowerPct}%`, boxX + 10, boxY + 46);
+  ctx.restore();
+}
+
+/**
  * Updates game logic based on the current game state.
  * Separated cleanly from rendering.
  * @param {number} deltaTime
  */
 function update(deltaTime) {
   if (currentState === GAME_STATES.PAUSED) {
+    mechanismStatus = getMechanismStatus();
     return;
   }
 
@@ -920,9 +993,14 @@ function update(deltaTime) {
   if (feedbackTimer > 0) {
     feedbackTimer = Math.max(0, feedbackTimer - deltaTime);
   }
+  if (siphonPulseTimer > 0) {
+    siphonPulseTimer = Math.max(0, siphonPulseTimer - deltaTime);
+  }
 
   if (currentState === GAME_STATES.MENU || currentState === GAME_STATES.PLAYING) {
-    const flowActive = currentState === GAME_STATES.MENU || valveOpen;
+    const flowActive =
+      currentState === GAME_STATES.MENU ||
+      (valveOpen && CLEPSYDRA.upperNode.fillLevel > MIN_NODE_FILL);
     if (flowActive) {
       for (const drop of gameState.emberDrops) {
         drop.progress += drop.speed * deltaTime;
@@ -934,11 +1012,21 @@ function update(deltaTime) {
   }
 
   if (currentState === GAME_STATES.PLAYING) {
+    // Passive water drip between connected upper and lower nodes when valve is open
+    if (valveOpen && CLEPSYDRA.upperNode.fillLevel > MIN_NODE_FILL) {
+      const dripRate = 0.015 * deltaTime;
+      const transfer = Math.min(dripRate, CLEPSYDRA.upperNode.fillLevel - MIN_NODE_FILL);
+      CLEPSYDRA.upperNode.fillLevel -= transfer;
+      CLEPSYDRA.lowerNode.fillLevel = Math.min(0.92, CLEPSYDRA.lowerNode.fillLevel + transfer);
+    }
+
     timeRemaining = Math.max(0, timeRemaining - deltaTime);
     if (timeRemaining <= 0) {
       setGameState(GAME_STATES.GAME_OVER);
     }
   }
+
+  mechanismStatus = getMechanismStatus();
 }
 
 /**
@@ -1030,6 +1118,7 @@ function render() {
 
   if (currentState === GAME_STATES.PLAYING) {
     drawHUD(ctx);
+    drawMechanismStatus(ctx);
     canvas.style.cursor = input.mouse.hoveredId ? "pointer" : "default";
   } else {
     canvas.style.cursor = "default";
