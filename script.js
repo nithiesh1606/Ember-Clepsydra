@@ -32,6 +32,8 @@ let interactCooldown = 0;
 let feedbackMessage = "";
 let feedbackColor = "#ffd27a";
 let feedbackTimer = 0;
+let timingFlashColor = "#9effa9";
+let timingFlashAlpha = 0;
 let siphonPulseTimer = 0;
 let lastSiphonDirection = null;
 let mechanismStatus = "IDLE";
@@ -194,8 +196,13 @@ function triggerGate(id) {
 
   if (!isGateRequirementMet(gate)) {
     const targetPct = Math.round(VESSEL_TARGETS[gate.vessel] * 100);
+    const currentPct = Math.round(CLEPSYDRA[`${gate.vessel}Node`].fillLevel * 100);
+    const diff = currentPct - targetPct;
+    const hint = diff > 0 ? `${diff}% too HIGH` : `${Math.abs(diff)}% too LOW`;
+    timingFlashColor = "#ff4d3d";
+    timingFlashAlpha = 0.32;
     showFeedback(
-      `${gate.label.split(" [")[0]} locked: ${gate.vessel.toUpperCase()} node must be ~${targetPct}%`,
+      `Wrong timing! ${gate.vessel.toUpperCase()} node is ${hint} (need ~${targetPct}%)`,
       "#ff6b57"
     );
     return;
@@ -203,7 +210,9 @@ function triggerGate(id) {
 
   gate.isOpen = true;
   score += 25;
-  showFeedback(`${gate.label.split(" [")[0]} OPENED! (+25)`, "#9effa9");
+  timingFlashColor = "#72e686";
+  timingFlashAlpha = 0.26;
+  showFeedback(`Perfect timing! ${gate.label.split(" [")[0]} OPENED (+25)`, "#9effa9");
 }
 
 const INTERACT_COOLDOWN = 0.25;
@@ -1190,17 +1199,30 @@ function drawMechanismStatus(ctx) {
   ctx.font = "600 12px system-ui, -apple-system, sans-serif";
   ctx.fillText(`Status: ${mechanismStatus}`, boxX + 10, boxY + 26);
 
+  const upperDiff = levels.upperPct - levels.upperTargetPct;
+  const lowerDiff = levels.lowerPct - levels.lowerTargetPct;
+  const upperMatchText = levels.upperOnTarget
+    ? "MATCHED"
+    : upperDiff > 0
+      ? `+${upperDiff}% HIGH`
+      : `${upperDiff}% LOW`;
+  const lowerMatchText = levels.lowerOnTarget
+    ? "MATCHED"
+    : lowerDiff > 0
+      ? `+${lowerDiff}% HIGH`
+      : `${lowerDiff}% LOW`;
+
   ctx.fillStyle = levels.upperOnTarget ? "#9effa9" : "rgba(244, 230, 216, 0.85)";
   ctx.font = "500 11px system-ui, -apple-system, sans-serif";
   ctx.fillText(
-    `Upper: ${levels.upperPct}% (Target ${levels.upperTargetPct}%)`,
+    `Upper: ${levels.upperPct}%/${levels.upperTargetPct}% (${upperMatchText})`,
     boxX + 10,
     boxY + 46
   );
 
   ctx.fillStyle = levels.lowerOnTarget ? "#9effa9" : "rgba(244, 230, 216, 0.85)";
   ctx.fillText(
-    `Lower: ${levels.lowerPct}% (Target ${levels.lowerTargetPct}%)`,
+    `Lower: ${levels.lowerPct}%/${levels.lowerTargetPct}% (${lowerMatchText})`,
     boxX + 10,
     boxY + 62
   );
@@ -1235,6 +1257,9 @@ function update(deltaTime) {
   }
   if (siphonPulseTimer > 0) {
     siphonPulseTimer = Math.max(0, siphonPulseTimer - deltaTime);
+  }
+  if (timingFlashAlpha > 0) {
+    timingFlashAlpha = Math.max(0, timingFlashAlpha - deltaTime * 0.9);
   }
 
   if (currentState === GAME_STATES.MENU || currentState === GAME_STATES.PLAYING) {
@@ -1439,6 +1464,14 @@ function render() {
   if (currentState === GAME_STATES.PLAYING) {
     drawHUD(ctx);
     drawMechanismStatus(ctx);
+    if (timingFlashAlpha > 0) {
+      ctx.save();
+      ctx.strokeStyle = timingFlashColor;
+      ctx.globalAlpha = timingFlashAlpha;
+      ctx.lineWidth = 14;
+      ctx.strokeRect(7, 7, canvas.width - 14, canvas.height - 14);
+      ctx.restore();
+    }
     canvas.style.cursor = input.mouse.hoveredId ? "pointer" : "default";
   } else {
     canvas.style.cursor = "default";
