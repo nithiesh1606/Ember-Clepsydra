@@ -153,6 +153,25 @@ const MIRROR_PANELS = [
 ];
 
 /**
+ * Returns true when a mirror panel is aligned with the clepsydra flow conduit (0/90/180/270 deg).
+ * Repeated 45-degree switch toggles cleanly alternate alignment.
+ * @param {object} panel
+ * @returns {boolean}
+ */
+function isMirrorAligned(panel) {
+  if (!panel) return false;
+  return panel.angleDegrees % 90 === 0;
+}
+
+/**
+ * Gets a mirror panel by its linked switch id.
+ * @param {string} switchId
+ */
+function getMirrorBySwitchId(switchId) {
+  return MIRROR_PANELS.find((p) => p.switchId === switchId);
+}
+
+/**
  * Updates a mirror panel's rotated collision/interaction segment endpoints.
  * @param {object} panel
  */
@@ -410,6 +429,15 @@ function triggerSiphon(id) {
   if (!sp) return;
 
   if (sp.direction === "down") {
+    const rightMirror = getMirrorBySwitchId("valve_switch");
+    if (!isMirrorAligned(rightMirror)) {
+      showFeedback(
+        `Flow blocked: Right mirror at ${rightMirror.angleDegrees}° (must be 0°/90°/180°/270°)`,
+        "#ff6b57"
+      );
+      interactCooldown = INTERACT_COOLDOWN;
+      return;
+    }
     if (!valveOpen) {
       showFeedback("Cannot siphon down: Neck Valve is CLOSED!", "#ff6b57");
       interactCooldown = INTERACT_COOLDOWN;
@@ -430,6 +458,15 @@ function triggerSiphon(id) {
     interactCooldown = INTERACT_COOLDOWN;
     showFeedback("Siphoned water down (+10)", "#9effa9");
   } else {
+    const leftMirror = getMirrorBySwitchId("bellows_switch");
+    if (!isMirrorAligned(leftMirror)) {
+      showFeedback(
+        `Flow blocked: Left mirror at ${leftMirror.angleDegrees}° (must be 0°/90°/180°/270°)`,
+        "#ff6b57"
+      );
+      interactCooldown = INTERACT_COOLDOWN;
+      return;
+    }
     if (!bellowsActive) {
       showFeedback("Cannot siphon up: Bellows is OFF!", "#ff6b57");
       interactCooldown = INTERACT_COOLDOWN;
@@ -1361,8 +1398,11 @@ function update(deltaTime) {
   }
 
   if (currentState === GAME_STATES.PLAYING) {
+    const rightMirror = getMirrorBySwitchId("valve_switch");
+    const downwardAligned = valveOpen && isMirrorAligned(rightMirror);
+
     // Continuous water drip and accumulation between both connected nodes
-    if (valveOpen && CLEPSYDRA.upperNode.fillLevel > MIN_NODE_FILL) {
+    if (downwardAligned && CLEPSYDRA.upperNode.fillLevel > MIN_NODE_FILL) {
       const dripRate = BASE_DRIP_RATE * dripRateMultiplier * deltaTime;
       const transfer = Math.min(dripRate, CLEPSYDRA.upperNode.fillLevel - MIN_NODE_FILL);
       CLEPSYDRA.upperNode.fillLevel -= transfer;
@@ -1477,22 +1517,33 @@ function drawMirrorPanels(ctx) {
     const sw = SWITCHES.find((s) => s.id === panel.switchId);
     const active = sw ? sw.isOn : false;
 
-    // Reflected beam aimed toward the clepsydra when switch is ON
-    if (active) {
+    // Reflected beam aimed toward the clepsydra when aligned, dashed warning when diverted
+    const aligned = isMirrorAligned(panel);
+    if (aligned && active) {
       const beamGrad = ctx.createLinearGradient(
         panel.x,
         panel.y,
         CLEPSYDRA.centerX,
         CLEPSYDRA.upperNode.y
       );
-      beamGrad.addColorStop(0, "rgba(255, 224, 150, 0.28)");
-      beamGrad.addColorStop(1, "rgba(255, 190, 90, 0.04)");
+      beamGrad.addColorStop(0, "rgba(255, 224, 150, 0.3)");
+      beamGrad.addColorStop(1, "rgba(255, 190, 90, 0.05)");
       ctx.strokeStyle = beamGrad;
       ctx.lineWidth = 10;
       ctx.beginPath();
       ctx.moveTo(panel.x, panel.y);
       ctx.lineTo(CLEPSYDRA.centerX, CLEPSYDRA.upperNode.y);
       ctx.stroke();
+    } else if (!aligned) {
+      ctx.save();
+      ctx.setLineDash([5, 6]);
+      ctx.strokeStyle = "rgba(255, 107, 87, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(panel.x, panel.y);
+      ctx.lineTo(CLEPSYDRA.centerX, CLEPSYDRA.upperNode.y);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Mounting bracket
