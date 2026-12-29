@@ -676,6 +676,13 @@ function startNewGame() {
   CHARCOAL_DRAFTS[1].cycleTimer = 2.5;
   CHARCOAL_DRAFTS[1].phase = "IDLE";
   CHARCOAL_DRAFTS[1].isActive = false;
+  VESSEL_TARGETS.upper = 0.5;
+  VESSEL_TARGETS.lower = 0.5;
+  MIRROR_PANELS.forEach((panel) => {
+    panel.angleDegrees = 0;
+    panel.targetAngle = 0;
+    panel.currentAngle = 0;
+  });
   CLEPSYDRA.upperNode.fillLevel = 0.72;
   CLEPSYDRA.lowerNode.fillLevel = 0.28;
   setGameState(GAME_STATES.PLAYING);
@@ -686,13 +693,45 @@ function startNewGame() {
  */
 function startNextLevel() {
   level += 1;
-  timeRemaining = 60;
+  timeRemaining = Math.max(40, 65 - level * 5);
   bellowsActive = true;
   valveOpen = true;
-  dripRateMultiplier = 1.0;
+  dripRateMultiplier = 1.0 + (level - 1) * 0.25;
   interactCooldown = 0;
   feedbackMessage = "";
   feedbackTimer = 0;
+
+  // Harder asymmetric targets and starting levels for Level 2+
+  if (level === 2) {
+    VESSEL_TARGETS.upper = 0.35;
+    VESSEL_TARGETS.lower = 0.65;
+    CLEPSYDRA.upperNode.fillLevel = 0.8;
+    CLEPSYDRA.lowerNode.fillLevel = 0.2;
+  } else {
+    VESSEL_TARGETS.upper = 0.65;
+    VESSEL_TARGETS.lower = 0.35;
+    CLEPSYDRA.upperNode.fillLevel = 0.22;
+    CLEPSYDRA.lowerNode.fillLevel = 0.78;
+  }
+
+  // Offset initial mirror angles on Level 2+ so players must rotate & align them
+  MIRROR_PANELS.forEach((panel, idx) => {
+    const offsetDeg = (idx % 2 === 0 ? 45 : 315);
+    panel.angleDegrees = offsetDeg;
+    panel.targetAngle = (offsetDeg * Math.PI) / 180;
+    panel.currentAngle = panel.targetAngle;
+  });
+
+  // Activate faster charcoal draft cycles
+  CHARCOAL_DRAFTS.forEach((draft, idx) => {
+    draft.idleTime = Math.max(1.8, 3.2 - level * 0.3);
+    draft.warningTime = 1.2;
+    draft.activeTime = 2.6;
+    draft.cycleTimer = idx * 2.1;
+    draft.phase = "IDLE";
+    draft.isActive = false;
+  });
+
   SWITCHES.forEach((sw) => {
     sw.isOn = true;
   });
@@ -703,10 +742,8 @@ function startNextLevel() {
   PLAYER.x = 468;
   PLAYER.y = 500;
   PLAYER.invulnTimer = 0;
-  CLEPSYDRA.upperNode.fillLevel = 0.72;
-  CLEPSYDRA.lowerNode.fillLevel = 0.28;
   setGameState(GAME_STATES.PLAYING);
-  showFeedback(`Level ${level} Started!`, "#ffd27a");
+  showFeedback(`Level ${level}: Align mirrors, dodge drafts!`, "#ffd27a");
 }
 
 /**
