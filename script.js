@@ -604,6 +604,34 @@ function startNewGame() {
 }
 
 /**
+ * Advances to the next level when the current level is completed.
+ */
+function startNextLevel() {
+  level += 1;
+  timeRemaining = 60;
+  bellowsActive = true;
+  valveOpen = true;
+  dripRateMultiplier = 1.0;
+  interactCooldown = 0;
+  feedbackMessage = "";
+  feedbackTimer = 0;
+  SWITCHES.forEach((sw) => {
+    sw.isOn = true;
+  });
+  GATES.forEach((g) => {
+    g.isOpen = false;
+    g.openAmount = 0;
+  });
+  PLAYER.x = 468;
+  PLAYER.y = 500;
+  PLAYER.invulnTimer = 0;
+  CLEPSYDRA.upperNode.fillLevel = 0.72;
+  CLEPSYDRA.lowerNode.fillLevel = 0.28;
+  setGameState(GAME_STATES.PLAYING);
+  showFeedback(`Level ${level} Started!`, "#ffd27a");
+}
+
+/**
  * Handles keyboard shortcuts for state transitions and interactions.
  * @param {KeyboardEvent} event
  */
@@ -642,10 +670,12 @@ function handleKeyDown(event) {
     if (key === "p" || key === "escape" || key === "enter") {
       setGameState(GAME_STATES.PLAYING);
     }
-  } else if (
-    currentState === GAME_STATES.LEVEL_COMPLETE ||
-    currentState === GAME_STATES.GAME_OVER
-  ) {
+  } else if (currentState === GAME_STATES.LEVEL_COMPLETE) {
+    if (key === "enter" || key === " ") {
+      event.preventDefault();
+      startNextLevel();
+    }
+  } else if (currentState === GAME_STATES.GAME_OVER) {
     if (key === "enter" || key === " ") {
       event.preventDefault();
       startNewGame();
@@ -1534,6 +1564,9 @@ function update(deltaTime) {
     }
 
     if (GATES.every((g) => g.isOpen)) {
+      score += 100;
+      timingFlashColor = "#72e686";
+      timingFlashAlpha = 0.35;
       setGameState(GAME_STATES.LEVEL_COMPLETE);
     }
 
