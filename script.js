@@ -299,11 +299,13 @@ function triggerGate(id) {
 
   if (gate.isOpen) {
     gate.isOpen = false;
+    playSound("switch");
     showFeedback(`${gate.label.split(" [")[0]} closed`, "#c8b6a6");
     return;
   }
 
   if (!isGateRequirementMet(gate)) {
+    playSound("error");
     const targetPct = Math.round(VESSEL_TARGETS[gate.vessel] * 100);
     const currentPct = Math.round(CLEPSYDRA[`${gate.vessel}Node`].fillLevel * 100);
     const diff = currentPct - targetPct;
@@ -319,6 +321,7 @@ function triggerGate(id) {
 
   gate.isOpen = true;
   score += 25;
+  playSound("gate_open");
   timingFlashColor = "#72e686";
   timingFlashAlpha = 0.26;
   showFeedback(`Perfect timing! ${gate.label.split(" [")[0]} OPENED (+25)`, "#9effa9");
@@ -361,6 +364,80 @@ function detectVesselLevels() {
     lowerOnTarget,
     bothOnTarget: upperOnTarget && lowerOnTarget,
   };
+}
+
+// Simple Web Audio feedback (unlocked on first user interaction)
+let audioCtx = null;
+function playSound(type) {
+  try {
+    if (!audioCtx) {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      audioCtx = new AudioContextClass();
+    }
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume();
+    }
+
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    if (type === "switch") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(320, now);
+      osc.frequency.exponentialRampToValueAtTime(480, now + 0.06);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    } else if (type === "siphon") {
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(260, now);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.14);
+      gain.gain.setValueAtTime(0.07, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    } else if (type === "gate_open") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(440, now);
+      osc.frequency.exponentialRampToValueAtTime(660, now + 0.18);
+      gain.gain.setValueAtTime(0.1, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      osc.start(now);
+      osc.stop(now + 0.22);
+    } else if (type === "error") {
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.linearRampToValueAtTime(110, now + 0.12);
+      gain.gain.setValueAtTime(0.07, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.start(now);
+      osc.stop(now + 0.14);
+    } else if (type === "hit") {
+      osc.type = "square";
+      osc.frequency.setValueAtTime(120, now);
+      osc.frequency.exponentialRampToValueAtTime(55, now + 0.18);
+      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.start(now);
+      osc.stop(now + 0.2);
+    } else if (type === "win") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(440, now);
+      osc.frequency.setValueAtTime(554.37, now + 0.1);
+      osc.frequency.setValueAtTime(659.25, now + 0.2);
+      gain.gain.setValueAtTime(0.1, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      osc.start(now);
+      osc.stop(now + 0.42);
+    }
+  } catch {
+    // Ignore audio errors in restricted browsers
+  }
 }
 
 /**
@@ -431,6 +508,7 @@ function triggerSwitch(id) {
   sw.isOn = !sw.isOn;
   sw.pulseTimer = 0.55;
   interactCooldown = INTERACT_COOLDOWN;
+  playSound("switch");
 
   // Rotate linked mirror panel by exactly 45 degrees
   const linkedPanel = MIRROR_PANELS.find((p) => p.switchId === sw.id);
@@ -1565,6 +1643,7 @@ function update(deltaTime) {
 
     if (GATES.every((g) => g.isOpen)) {
       score += 100;
+      playSound("win");
       timingFlashColor = "#72e686";
       timingFlashAlpha = 0.35;
       setGameState(GAME_STATES.LEVEL_COMPLETE);
