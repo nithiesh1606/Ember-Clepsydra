@@ -216,15 +216,16 @@ const PLAYER = {
   invulnTimer: 0,
 };
 
-// Dying charcoal draft hazard zones with horizontal detection & collision
+// Dying charcoal draft hazard zones with horizontal movement & collision
 const CHARCOAL_DRAFTS = [
   {
     id: "left_draft",
     label: "CHARCOAL DRAFT",
     x: 48,
     y: 454,
-    w: 220,
+    w: 180,
     h: 78,
+    vx: 110,
     isActive: false,
     cycleTimer: 0,
     warningTime: 1.5,
@@ -235,10 +236,11 @@ const CHARCOAL_DRAFTS = [
   {
     id: "right_draft",
     label: "CHARCOAL DRAFT",
-    x: 692,
+    x: 732,
     y: 454,
-    w: 220,
+    w: 180,
     h: 78,
+    vx: -110,
     isActive: false,
     cycleTimer: 2.5,
     warningTime: 1.5,
@@ -678,6 +680,7 @@ function startNewGame() {
   CHARCOAL_DRAFTS[1].isActive = false;
   VESSEL_TARGETS.upper = 0.5;
   VESSEL_TARGETS.lower = 0.5;
+  VESSEL_TARGETS.tolerance = 0.04;
   MIRROR_PANELS.forEach((panel) => {
     panel.angleDegrees = 0;
     panel.targetAngle = 0;
@@ -701,7 +704,8 @@ function startNextLevel() {
   feedbackMessage = "";
   feedbackTimer = 0;
 
-  // Harder asymmetric targets and starting levels for Level 2+
+  // Harder asymmetric targets, tighter tolerance, and starting levels for Level 2+
+  VESSEL_TARGETS.tolerance = 0.03;
   if (level === 2) {
     VESSEL_TARGETS.upper = 0.35;
     VESSEL_TARGETS.lower = 0.65;
@@ -722,8 +726,10 @@ function startNextLevel() {
     panel.currentAngle = panel.targetAngle;
   });
 
-  // Activate faster charcoal draft cycles
+  // Activate faster moving charcoal draft cycles
   CHARCOAL_DRAFTS.forEach((draft, idx) => {
+    const speed = 110 + (level - 2) * 25;
+    draft.vx = idx === 0 ? speed : -speed;
     draft.idleTime = Math.max(1.8, 3.2 - level * 0.3);
     draft.warningTime = 1.2;
     draft.activeTime = 2.6;
@@ -1643,6 +1649,16 @@ function update(deltaTime) {
         draft.isActive = false;
         draft.cycleTimer = 0;
         continue;
+      }
+
+      // Continuous horizontal movement within room boundaries
+      draft.x += draft.vx * deltaTime;
+      if (draft.x <= ROOM.leftWall.w) {
+        draft.x = ROOM.leftWall.w;
+        draft.vx = Math.abs(draft.vx);
+      } else if (draft.x + draft.w >= ROOM.rightWall.x) {
+        draft.x = ROOM.rightWall.x - draft.w;
+        draft.vx = -Math.abs(draft.vx);
       }
 
       const cycleTotal = draft.idleTime + draft.warningTime + draft.activeTime;
