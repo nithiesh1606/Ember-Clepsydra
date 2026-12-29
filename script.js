@@ -1395,6 +1395,11 @@ function drawMechanismStatus(ctx) {
     boxX + 10,
     boxY + 80
   );
+  if (level === 1) {
+    ctx.fillStyle = "rgba(158, 255, 169, 0.9)";
+    ctx.font = "500 10px system-ui, -apple-system, sans-serif";
+    ctx.fillText("Drafts OFF • Match 50%, open [G] & [H]", boxX + 10, boxY + 95);
+  }
   ctx.restore();
 }
 
@@ -1486,8 +1491,15 @@ function update(deltaTime) {
       Math.min(ROOM.rightWall.x - PLAYER.w - 4, PLAYER.x)
     );
 
-    // Update dying charcoal draft hazard zones & horizontal collision detection
+    // Update dying charcoal draft hazard zones (inactive in introductory Level 1)
     for (const draft of CHARCOAL_DRAFTS) {
+      if (level <= 1) {
+        draft.phase = "IDLE";
+        draft.isActive = false;
+        draft.cycleTimer = 0;
+        continue;
+      }
+
       const cycleTotal = draft.idleTime + draft.warningTime + draft.activeTime;
       draft.cycleTimer = (draft.cycleTimer + deltaTime) % cycleTotal;
 
@@ -1545,7 +1557,11 @@ function drawHUD(ctx) {
   ctx.textBaseline = "top";
 
   ctx.textAlign = "left";
-  ctx.fillText(`Level ${level}   Score: ${score}`, 64, 12);
+  ctx.fillText(
+    level === 1 ? `Level 1 (Intro)   Score: ${score}` : `Level ${level}   Score: ${score}`,
+    64,
+    12
+  );
 
   ctx.textAlign = "center";
   ctx.fillText(`Time: ${Math.ceil(timeRemaining)}s`, GAME_CONFIG.width / 2, 12);
