@@ -120,29 +120,51 @@ const SWITCHES = [
   },
 ];
 
-// Mirror panels rotated by the room switches
+// Mirror panels rotated exactly 45 degrees whenever their linked switch is toggled
+const FORTY_FIVE_DEG = Math.PI / 4;
+
 const MIRROR_PANELS = [
   {
     id: "left_mirror",
     switchId: "bellows_switch",
     x: 154,
     y: 156,
-    length: 56,
-    onAngle: 0.42,
-    offAngle: -0.58,
-    currentAngle: 0.42,
+    length: 62,
+    thickness: 12,
+    angleDegrees: 0,
+    targetAngle: 0,
+    currentAngle: 0,
+    p1: { x: 123, y: 156 },
+    p2: { x: 185, y: 156 },
   },
   {
     id: "right_mirror",
     switchId: "valve_switch",
     x: 806,
     y: 156,
-    length: 56,
-    onAngle: -0.42,
-    offAngle: 0.58,
-    currentAngle: -0.42,
+    length: 62,
+    thickness: 12,
+    angleDegrees: 0,
+    targetAngle: 0,
+    currentAngle: 0,
+    p1: { x: 775, y: 156 },
+    p2: { x: 837, y: 156 },
   },
 ];
+
+/**
+ * Updates a mirror panel's rotated collision/interaction segment endpoints.
+ * @param {object} panel
+ */
+function updateMirrorPanelBounds(panel) {
+  const halfLen = panel.length / 2;
+  const dx = Math.cos(panel.currentAngle) * halfLen;
+  const dy = Math.sin(panel.currentAngle) * halfLen;
+  panel.p1.x = panel.x - dx;
+  panel.p1.y = panel.y - dy;
+  panel.p2.x = panel.x + dx;
+  panel.p2.y = panel.y + dy;
+}
 
 const SIPHONS = [
   {
@@ -349,16 +371,23 @@ function triggerSwitch(id) {
   sw.pulseTimer = 0.55;
   interactCooldown = INTERACT_COOLDOWN;
 
+  // Rotate linked mirror panel by exactly 45 degrees
+  const linkedPanel = MIRROR_PANELS.find((p) => p.switchId === sw.id);
+  if (linkedPanel) {
+    linkedPanel.angleDegrees = (linkedPanel.angleDegrees + 45) % 360;
+    linkedPanel.targetAngle += FORTY_FIVE_DEG;
+  }
+
   if (sw.id === "bellows_switch") {
     bellowsActive = sw.isOn;
     showFeedback(
-      `Bellows ${bellowsActive ? "ON" : "OFF"} • Left mirror rotated`,
+      `Bellows ${bellowsActive ? "ON" : "OFF"} • Mirror ${linkedPanel ? linkedPanel.angleDegrees : 0}°`,
       bellowsActive ? "#ffd27a" : "#c8b6a6"
     );
   } else if (sw.id === "valve_switch") {
     valveOpen = sw.isOn;
     showFeedback(
-      `Neck Valve ${valveOpen ? "OPEN" : "CLOSED"} • Right mirror rotated`,
+      `Neck Valve ${valveOpen ? "OPEN" : "CLOSED"} • Mirror ${linkedPanel ? linkedPanel.angleDegrees : 0}°`,
       valveOpen ? "#ffd27a" : "#c8b6a6"
     );
   }
@@ -1313,9 +1342,8 @@ function update(deltaTime) {
     }
   }
   for (const panel of MIRROR_PANELS) {
-    const sw = SWITCHES.find((s) => s.id === panel.switchId);
-    const targetAngle = sw && sw.isOn ? panel.onAngle : panel.offAngle;
-    panel.currentAngle += (targetAngle - panel.currentAngle) * Math.min(1, deltaTime * 8);
+    panel.currentAngle += (panel.targetAngle - panel.currentAngle) * Math.min(1, deltaTime * 10);
+    updateMirrorPanelBounds(panel);
   }
 
   if (currentState === GAME_STATES.MENU || currentState === GAME_STATES.PLAYING) {
@@ -1487,6 +1515,13 @@ function drawMirrorPanels(ctx) {
     ctx.beginPath();
     ctx.arc(panel.x, panel.y, 4, 0, Math.PI * 2);
     ctx.fill();
+
+    // Angle readout above mirror
+    ctx.fillStyle = "rgba(244, 230, 216, 0.85)";
+    ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(`${panel.angleDegrees}°`, panel.x, panel.y - 28);
   }
   ctx.restore();
 }
