@@ -754,6 +754,92 @@ function startNextLevel() {
 }
 
 /**
+ * Instantly restarts the current level, resetting water levels, switches,
+ * mirror panels, gates, hazards, player state, and timer.
+ */
+function restartCurrentLevel() {
+  lives = 3;
+  failureReason = "";
+  interactCooldown = 0;
+  feedbackMessage = "";
+  feedbackTimer = 0;
+  timingFlashAlpha = 0;
+  bellowsActive = true;
+  valveOpen = true;
+
+  SWITCHES.forEach((sw) => {
+    sw.isOn = true;
+    sw.pulseTimer = 0;
+  });
+  GATES.forEach((g) => {
+    g.isOpen = false;
+    g.openAmount = 0;
+  });
+  PLAYER.x = 468;
+  PLAYER.y = 500;
+  PLAYER.invulnTimer = 0;
+
+  if (level <= 1) {
+    timeRemaining = 60;
+    dripRateMultiplier = 1.0;
+    VESSEL_TARGETS.upper = 0.5;
+    VESSEL_TARGETS.lower = 0.5;
+    VESSEL_TARGETS.tolerance = 0.04;
+    CLEPSYDRA.upperNode.fillLevel = 0.72;
+    CLEPSYDRA.lowerNode.fillLevel = 0.28;
+    MIRROR_PANELS.forEach((panel) => {
+      panel.angleDegrees = 0;
+      panel.targetAngle = 0;
+      panel.currentAngle = 0;
+      updateMirrorPanelBounds(panel);
+    });
+    CHARCOAL_DRAFTS.forEach((draft, idx) => {
+      draft.x = idx === 0 ? 48 : 732;
+      draft.vx = idx === 0 ? 110 : -110;
+      draft.phase = "IDLE";
+      draft.isActive = false;
+      draft.cycleTimer = idx * 2.5;
+    });
+  } else {
+    timeRemaining = Math.max(40, 65 - level * 5);
+    dripRateMultiplier = 1.0 + (level - 1) * 0.25;
+    VESSEL_TARGETS.tolerance = 0.03;
+    if (level === 2) {
+      VESSEL_TARGETS.upper = 0.35;
+      VESSEL_TARGETS.lower = 0.65;
+      CLEPSYDRA.upperNode.fillLevel = 0.8;
+      CLEPSYDRA.lowerNode.fillLevel = 0.2;
+    } else {
+      VESSEL_TARGETS.upper = 0.65;
+      VESSEL_TARGETS.lower = 0.35;
+      CLEPSYDRA.upperNode.fillLevel = 0.22;
+      CLEPSYDRA.lowerNode.fillLevel = 0.78;
+    }
+    MIRROR_PANELS.forEach((panel, idx) => {
+      const offsetDeg = idx % 2 === 0 ? 45 : 315;
+      panel.angleDegrees = offsetDeg;
+      panel.targetAngle = (offsetDeg * Math.PI) / 180;
+      panel.currentAngle = panel.targetAngle;
+      updateMirrorPanelBounds(panel);
+    });
+    CHARCOAL_DRAFTS.forEach((draft, idx) => {
+      const speed = 110 + (level - 2) * 25;
+      draft.x = idx === 0 ? 48 : 732;
+      draft.vx = idx === 0 ? speed : -speed;
+      draft.idleTime = Math.max(1.8, 3.2 - level * 0.3);
+      draft.warningTime = 1.2;
+      draft.activeTime = 2.6;
+      draft.cycleTimer = idx * 2.1;
+      draft.phase = "IDLE";
+      draft.isActive = false;
+    });
+  }
+
+  setGameState(GAME_STATES.PLAYING);
+  showFeedback(`Level ${level} Restarted!`, "#ffd27a");
+}
+
+/**
  * Handles keyboard shortcuts for state transitions and interactions.
  * @param {KeyboardEvent} event
  */
@@ -798,9 +884,9 @@ function handleKeyDown(event) {
       startNextLevel();
     }
   } else if (currentState === GAME_STATES.GAME_OVER) {
-    if (key === "enter" || key === " ") {
+    if (key === "enter" || key === " " || (event.shiftKey && key === "r")) {
       event.preventDefault();
-      startNewGame();
+      restartCurrentLevel();
     }
   }
 }
