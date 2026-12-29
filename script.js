@@ -106,6 +106,7 @@ const SWITCHES = [
     radius: 20,
     isOn: true,
     hotkey: "1",
+    pulseTimer: 0,
   },
   {
     id: "valve_switch",
@@ -115,6 +116,31 @@ const SWITCHES = [
     radius: 20,
     isOn: true,
     hotkey: "2",
+    pulseTimer: 0,
+  },
+];
+
+// Mirror panels rotated by the room switches
+const MIRROR_PANELS = [
+  {
+    id: "left_mirror",
+    switchId: "bellows_switch",
+    x: 154,
+    y: 156,
+    length: 56,
+    onAngle: 0.42,
+    offAngle: -0.58,
+    currentAngle: 0.42,
+  },
+  {
+    id: "right_mirror",
+    switchId: "valve_switch",
+    x: 806,
+    y: 156,
+    length: 56,
+    onAngle: -0.42,
+    offAngle: 0.58,
+    currentAngle: -0.42,
   },
 ];
 
@@ -320,14 +346,21 @@ function triggerSwitch(id) {
   if (!sw) return;
 
   sw.isOn = !sw.isOn;
+  sw.pulseTimer = 0.55;
   interactCooldown = INTERACT_COOLDOWN;
 
   if (sw.id === "bellows_switch") {
     bellowsActive = sw.isOn;
-    showFeedback(`Bellows ${bellowsActive ? "ON" : "OFF"}`, bellowsActive ? "#ffd27a" : "#c8b6a6");
+    showFeedback(
+      `Bellows ${bellowsActive ? "ON" : "OFF"} • Left mirror rotated`,
+      bellowsActive ? "#ffd27a" : "#c8b6a6"
+    );
   } else if (sw.id === "valve_switch") {
     valveOpen = sw.isOn;
-    showFeedback(`Neck Valve ${valveOpen ? "OPEN" : "CLOSED"}`, valveOpen ? "#ffd27a" : "#c8b6a6");
+    showFeedback(
+      `Neck Valve ${valveOpen ? "OPEN" : "CLOSED"} • Right mirror rotated`,
+      valveOpen ? "#ffd27a" : "#c8b6a6"
+    );
   }
 }
 
@@ -963,6 +996,18 @@ function drawSwitches(ctx) {
   for (const sw of SWITCHES) {
     const isHovered = currentState === GAME_STATES.PLAYING && input.mouse.hoveredId === sw.id;
 
+    // Activation pulse feedback ring
+    if (sw.pulseTimer > 0) {
+      const expand = (0.55 - sw.pulseTimer) * 44;
+      ctx.strokeStyle = sw.isOn
+        ? `rgba(255, 210, 122, ${sw.pulseTimer * 1.6})`
+        : `rgba(200, 182, 166, ${sw.pulseTimer * 1.4})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.radius + expand, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     // Hover highlight ring
     if (isHovered) {
       ctx.strokeStyle = "#ffd27a";
@@ -1262,6 +1307,17 @@ function update(deltaTime) {
     timingFlashAlpha = Math.max(0, timingFlashAlpha - deltaTime * 0.9);
   }
 
+  for (const sw of SWITCHES) {
+    if (sw.pulseTimer > 0) {
+      sw.pulseTimer = Math.max(0, sw.pulseTimer - deltaTime);
+    }
+  }
+  for (const panel of MIRROR_PANELS) {
+    const sw = SWITCHES.find((s) => s.id === panel.switchId);
+    const targetAngle = sw && sw.isOn ? panel.onAngle : panel.offAngle;
+    panel.currentAngle += (targetAngle - panel.currentAngle) * Math.min(1, deltaTime * 8);
+  }
+
   if (currentState === GAME_STATES.MENU || currentState === GAME_STATES.PLAYING) {
     const flowActive =
       currentState === GAME_STATES.MENU ||
@@ -1384,6 +1440,58 @@ function drawStateOverlay(ctx) {
 }
 
 /**
+ * Draws the rotatable mirror panels linked to room switches.
+ * @param {CanvasRenderingContext2D} ctx
+ */
+function drawMirrorPanels(ctx) {
+  ctx.save();
+  for (const panel of MIRROR_PANELS) {
+    const sw = SWITCHES.find((s) => s.id === panel.switchId);
+    const active = sw ? sw.isOn : false;
+
+    // Reflected beam aimed toward the clepsydra when switch is ON
+    if (active) {
+      const beamGrad = ctx.createLinearGradient(
+        panel.x,
+        panel.y,
+        CLEPSYDRA.centerX,
+        CLEPSYDRA.upperNode.y
+      );
+      beamGrad.addColorStop(0, "rgba(255, 224, 150, 0.28)");
+      beamGrad.addColorStop(1, "rgba(255, 190, 90, 0.04)");
+      ctx.strokeStyle = beamGrad;
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(panel.x, panel.y);
+      ctx.lineTo(CLEPSYDRA.centerX, CLEPSYDRA.upperNode.y);
+      ctx.stroke();
+    }
+
+    // Mounting bracket
+    ctx.fillStyle = "#3a2c28";
+    ctx.fillRect(panel.x - 4, panel.y - 24, 8, 24);
+
+    // Rotatable mirror glass + brass frame
+    ctx.save();
+    ctx.translate(panel.x, panel.y);
+    ctx.rotate(panel.currentAngle);
+    ctx.fillStyle = active ? "#d9f0ff" : "#5e6a70";
+    ctx.fillRect(-panel.length / 2, -5, panel.length, 10);
+    ctx.strokeStyle = active ? "#ffd27a" : "#6e5642";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-panel.length / 2, -5, panel.length, 10);
+    ctx.restore();
+
+    // Small status dot at pivot
+    ctx.fillStyle = active ? "#ffd27a" : "#706262";
+    ctx.beginPath();
+    ctx.arc(panel.x, panel.y, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
  * Draws the interactive gate objects connected to vessel levels.
  * @param {CanvasRenderingContext2D} ctx
  */
@@ -1454,6 +1562,7 @@ function render() {
   drawBellowsAndForge(ctx, elapsedTime);
   drawRoomBoundaries(ctx);
   drawPlatforms(ctx);
+  drawMirrorPanels(ctx);
   drawClepsydra(ctx, elapsedTime);
   drawVesselLevelIndicators(ctx);
   drawSwitches(ctx);
